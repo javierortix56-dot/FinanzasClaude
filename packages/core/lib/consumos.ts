@@ -7,7 +7,7 @@ import { offerUndo } from './undo'
 import { updateSettings } from './settings'
 import { SHARED_USER_ID, shiftMonth } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
-import { Category, Consumo, Settings } from '../types'
+import { Consumo, Settings } from '../types'
 
 /** Lo real con tarjeta cambia el pago estimado de la tarjeta: recalcularlo */
 function recalcularPagos() {
@@ -92,20 +92,35 @@ export async function borrarConsumo(c: Consumo) {
 }
 
 /** Crea una subcategoría de gasto dentro de un grupo y devuelve su id */
-export async function crearCategoriaGasto(s: Settings, nombre: string, grupoId: string): Promise<string> {
+export function crearCategoriaGasto(s: Settings, nombre: string, grupoId: string): Promise<string> {
+  return crearSubcategoria(s, 'gasto', nombre, grupoId)
+}
+
+/**
+ * Crea una subcategoría dentro de un grupo (de gasto o de ingreso) y devuelve
+ * su id. Si ya existe una con el mismo nombre en el grupo, devuelve esa.
+ */
+export async function crearSubcategoria(
+  s: Settings, tipo: 'gasto' | 'ingreso', nombre: string, grupoId: string,
+): Promise<string> {
   const n = nombre.trim()
   if (!n) throw new Error('falta el nombre')
-  const grupos = s.categoriasGasto.map((g) => ({ ...g, subcategorias: [...g.subcategorias] }))
+  const key = tipo === 'gasto' ? 'categoriasGasto' : 'categoriasIngreso'
+  const grupos = s[key].map((g) => ({ ...g, subcategorias: [...g.subcategorias] }))
   const g = grupos.find((x) => x.id === grupoId)
   if (!g) throw new Error('grupo inexistente')
   const existente = g.subcategorias.find((c) => c.nombre.trim().toLowerCase() === n.toLowerCase())
-  if (existente) return existente.id
-  const base = n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '') || 'categoria'
-  const id = `${base}_${Date.now().toString(36)}`
-  const nueva: Category = { id, nombre: n, color: g.color, activa: true }
-  g.subcategorias.push(nueva)
-  await updateSettings(SHARED_USER_ID, { categoriasGasto: grupos })
+  if (existente) {
+    if (existente.activa) return existente.id
+    // Estaba desactivada: se reactiva en vez de duplicarla
+    existente.activa = true
+  } else {
+    const base = n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '') || 'categoria'
+    g.subcategorias.push({ id: `${base}_${Date.now().toString(36)}`, nombre: n, color: g.color, activa: true })
+  }
+  const id = g.subcategorias.find((c) => c.nombre.trim().toLowerCase() === n.toLowerCase())!.id
+  await updateSettings(SHARED_USER_ID, { [key]: grupos })
   const actual = useSettingsStore.getState().settings ?? s
-  useSettingsStore.getState().setSettings({ ...actual, categoriasGasto: grupos })
+  useSettingsStore.getState().setSettings({ ...actual, [key]: grupos })
   return id
 }

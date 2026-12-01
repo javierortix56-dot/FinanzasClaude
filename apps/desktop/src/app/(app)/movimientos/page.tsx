@@ -247,7 +247,7 @@ export default function MovimientosPage() {
                   {' · '}{linkedIds.size - 1} {linkedIds.size - 1 === 1 ? 'partida vinculada' : 'partidas vinculadas'} · Esc para limpiar
                 </span>
               </span>
-            ) : 'Clic en un movimiento para ver su contrapartida · clic en el círculo para marcarlo pagado'
+            ) : 'Clic en un movimiento para editarlo · ⋯ › Ver contrapartida · clic en el círculo para marcarlo pagado'
           }
         />
       </div>
@@ -386,7 +386,7 @@ function LedgerRow({
   return (
     <motion.div
       layout="position"
-      onClick={onSelect}
+      onClick={onEdit}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: dimmed ? 0.34 : 1, y: 0 }}
       exit={{ opacity: 0, x: income ? -24 : 24, height: 0, paddingTop: 0, paddingBottom: 0 }}
@@ -475,9 +475,12 @@ function LedgerRow({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: -4, transition: { duration: 0.12 } }}
                 transition={{ type: 'spring', stiffness: 500, damping: 32 }}
-                className="glass-strong absolute right-0 top-6 z-20 w-40 origin-top-right rounded-xl p-1"
+                className="glass-strong absolute right-0 top-6 z-20 w-48 origin-top-right rounded-xl p-1"
               >
                 <MenuItem icon={Pencil} onClick={() => { setMenuOpen(false); onEdit() }}>Editar</MenuItem>
+                <MenuItem icon={Link2} onClick={() => { setMenuOpen(false); onSelect() }}>
+                  {isSelected ? 'Ocultar contrapartida' : 'Ver contrapartida'}
+                </MenuItem>
                 <MenuItem icon={Check} onClick={() => { setMenuOpen(false); onToggle() }}>
                   {done ? 'Marcar pendiente' : income ? 'Marcar recibido' : 'Marcar pagado'}
                 </MenuItem>

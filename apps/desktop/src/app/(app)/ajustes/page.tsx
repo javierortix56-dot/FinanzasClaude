@@ -23,6 +23,7 @@ import { cambiarFuenteCambio, syncCotizaciones, mensajeSync, haceCuanto, FUENTES
 import { PageScroll } from '@/components/shell/PageScroll'
 import { agregarTarjeta, renombrarTarjeta, eliminarTarjeta } from '@finanzas/core/lib/tarjetas'
 import { categoriasCupo, guardarCategoriasCupo } from '@finanzas/core/lib/modoGasto'
+import { crearSubcategoria } from '@finanzas/core/lib/consumos'
 
 const parseRate = (v: string) => parseFloat(v.replace(',', '.'))
 
@@ -226,10 +227,10 @@ export default function AjustesPage() {
         </div>
       </Section>
 
-      <Section title="Categorías" sub="Vista de solo lectura. Para editarlas, usá la app móvil por ahora." delay={0.12}>
+      <Section title="Categorías" sub="Se pueden agregar subcategorías. Para editar, reordenar o borrar grupos, usá la app móvil por ahora." delay={0.12}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <CategoryList title="Egresos" groups={settings.categoriasGasto} />
-          <CategoryList title="Ingresos" groups={settings.categoriasIngreso} />
+          <CategoryList title="Egresos" tipo="gasto" settings={settings} groups={settings.categoriasGasto} />
+          <CategoryList title="Ingresos" tipo="ingreso" settings={settings} groups={settings.categoriasIngreso} />
         </div>
       </Section>
 
@@ -473,18 +474,43 @@ function ActionRow({ icon: Icon, title, sub, label, disabled, onClick }: {
   )
 }
 
-function CategoryList({ title, groups }: { title: string; groups: CategoryGroup[] }) {
+function CategoryList({ title, tipo, settings, groups }: {
+  title: string
+  tipo: 'gasto' | 'ingreso'
+  settings: Settings
+  groups: CategoryGroup[]
+}) {
+  const showToast = useUIStore((st) => st.showToast)
   const [open, setOpen] = useState<string | null>(null)
+  const [nueva, setNueva] = useState('')
+  const [creando, setCreando] = useState(false)
+
+  async function crear(g: CategoryGroup) {
+    const nombre = nueva.trim()
+    if (!nombre) return
+    setCreando(true)
+    try {
+      await crearSubcategoria(settings, tipo, nombre, g.id)
+      setNueva('')
+      showToast(`"${nombre}" agregada a ${g.nombre}`)
+    } catch {
+      showToast('No se pudo crear la subcategoría', 'error')
+    } finally {
+      setCreando(false)
+    }
+  }
+
   return (
     <div>
       <div className="eyebrow mb-2">{title}</div>
       <div className="space-y-1">
         {groups.map((g) => {
           const isOpen = open === g.id
+          const subs = g.subcategorias
           return (
             <div key={g.id} className="rounded-xl transition-colors hover:bg-surface-2">
               <button
-                onClick={() => setOpen(isOpen ? null : g.id)}
+                onClick={() => { setOpen(isOpen ? null : g.id); setNueva('') }}
                 aria-expanded={isOpen}
                 className="flex w-full items-center gap-2.5 px-2 py-1.5 text-left text-sm"
               >
@@ -492,21 +518,37 @@ function CategoryList({ title, groups }: { title: string; groups: CategoryGroup[
                   <CategoryIcon cat={g} size={14} />
                 </span>
                 <span className="flex-1 font-medium truncate">{g.nombre}</span>
-                <span className="text-xs text-muted-2 tnum">{g.subcategorias.length}</span>
+                <span className="text-xs text-muted-2 tnum">{subs.length}</span>
                 <motion.span animate={{ rotate: isOpen ? 90 : 0 }}>
                   <ChevronRight className="h-3.5 w-3.5 text-muted-2" />
                 </motion.span>
               </button>
               <Collapse open={isOpen}>
-                <div className="flex flex-wrap gap-1.5 px-2 pb-2.5 pl-11">
-                  {g.subcategorias.length === 0 ? (
-                    <span className="text-xs text-muted-2">(sin subcategorías)</span>
-                  ) : g.subcategorias.map((s) => (
-                    <span key={s.id} className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
-                      <CategoryIcon cat={s} size={11} />
-                      {s.nombre}
-                    </span>
-                  ))}
+                <div className="space-y-2 px-2 pb-2.5 pl-11">
+                  <div className="flex flex-wrap gap-1.5">
+                    {subs.length === 0 ? (
+                      <span className="text-xs text-muted-2">(sin subcategorías)</span>
+                    ) : subs.map((c) => (
+                      <span key={c.id} className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
+                        <CategoryIcon cat={c} size={11} />
+                        {c.nombre}
+                      </span>
+                    ))}
+                  </div>
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => { e.preventDefault(); crear(g) }}
+                  >
+                    <Input
+                      value={isOpen ? nueva : ''}
+                      onChange={(e) => setNueva(e.target.value)}
+                      placeholder={`Nueva subcategoría en ${g.nombre}`}
+                      className="h-8 text-xs"
+                    />
+                    <Button type="submit" size="sm" disabled={creando || !nueva.trim()}>
+                      <Plus className="h-3.5 w-3.5" /> Agregar
+                    </Button>
+                  </form>
                 </div>
               </Collapse>
             </div>

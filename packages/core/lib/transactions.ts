@@ -148,7 +148,13 @@ export async function updateTransaction(id: string, data: Partial<Omit<Transacti
   if (data.categoria !== undefined && !data.categoria.trim()) throw new Error('Falta la categoría')
   const partial: Record<string, unknown> = {}
   if (data.tipo !== undefined) partial.type = data.tipo
-  if (data.monto !== undefined) partial.amount = data.monto
+  if (data.monto !== undefined) {
+    partial.amount = data.monto
+    // orig_amt distinto de amount marca una fila migrada ya convertida a ARS
+    // (ver rowToTx). Si no se actualiza junto con amount, al editar el monto
+    // la fila pasaba a leerse como ARS aunque se hubiera cargado en COP/USD.
+    partial.orig_amt = data.monto
+  }
   if (data.moneda !== undefined) partial.currency = data.moneda
   if (data.categoria !== undefined) partial.category = data.categoria
   if (data.descripcion !== undefined) partial.description = data.descripcion
