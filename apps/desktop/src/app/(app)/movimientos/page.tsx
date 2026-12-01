@@ -19,12 +19,14 @@ import { cuentaEnCaja, esConsumoTarjeta, saldoQuePasa, tarjetaDe } from '@finanz
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
 import { stagger } from '@/components/ui/motion'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
-import { getCatFromSettings, SHARED_USERS } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, getParentGroup, SHARED_USERS } from '@finanzas/core/lib/constants'
 import { markEjecutado } from '@finanzas/core/lib/transactions'
 import { txToBase } from '@finanzas/core/lib/currency'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { cn } from '@finanzas/core/lib/utils'
 import { Currency, Settings, Transaction, TransactionType } from '@finanzas/core/types'
+
+const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 type Filter = 'todas' | 'pendientes' | 'javier' | 'mary'
 
@@ -67,8 +69,13 @@ export default function MovimientosPage() {
     if (filter === 'mary' && t.creadoPor !== 'mary') return false
     if (categoria && t.categoria !== categoria) return false
     if (search) {
-      const q = search.toLowerCase()
-      if (!t.descripcion.toLowerCase().includes(q) && !t.nota.toLowerCase().includes(q)) return false
+      // Busca en lo que se ve en la fila: concepto (o la categoría si no hay
+      // concepto), categoría, grupo y nota. Sin distinguir tildes ni mayúsculas.
+      const q = norm(search.trim())
+      const cat = getCatFromSettings(t.categoria, settings)?.nombre ?? ''
+      const grupo = getParentGroup(t.categoria, [...settings.categoriasGasto, ...settings.categoriasIngreso])?.nombre ?? ''
+      const texto = norm([txLabel(t, settings), t.descripcion, cat, grupo, t.nota].join(' '))
+      if (!texto.includes(q)) return false
     }
     return true
   }
