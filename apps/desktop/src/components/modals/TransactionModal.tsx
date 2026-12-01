@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Trash2, Calculator, Check, CreditCard, ChevronDown } from 'lucide-react'
+import { Trash2, Calculator, Check, CreditCard, ChevronDown, Plus } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import { Input, Select, Textarea, Label } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { addTransaction, updateTransaction } from '@finanzas/core/lib/transactions'
 import { adjustAssetSaldo } from '@finanzas/core/lib/assets'
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
+import { crearSubcategoria } from '@finanzas/core/lib/consumos'
 import { evalExpr, isExpression } from '@finanzas/core/lib/calc'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
@@ -99,6 +100,9 @@ function Form({
   })
   const [ahorroAssetId, setAhorroAssetId] = useState(editing?.ahorroAssetId ?? '')
   const [saving, setSaving]         = useState(false)
+  // Alta rápida de una subcategoría dentro del grupo elegido
+  const [nuevaSub, setNuevaSub]     = useState<string | null>(null)
+  const [creandoSub, setCreandoSub] = useState(false)
 
   // El monto admite operaciones ("1500+320"), evaluadas sin eval()
   const parsed = evalExpr(monto)
@@ -129,6 +133,22 @@ function Form({
   function pickSub(id: string) {
     setCategoria(id)
     autoAhorro(id)
+  }
+
+  async function crearSub() {
+    const nombre = (nuevaSub ?? '').trim()
+    if (!nombre || !group) return
+    setCreandoSub(true)
+    try {
+      const id = await crearSubcategoria(s, tipo === 'ingreso' ? 'ingreso' : 'gasto', nombre, group)
+      pickSub(id)
+      setNuevaSub(null)
+      showToast(`"${nombre}" agregada a ${currentGroup?.nombre ?? 'la categoría'}`)
+    } catch {
+      showToast('No se pudo crear la subcategoría', 'error')
+    } finally {
+      setCreandoSub(false)
+    }
   }
 
   // Destino de ahorro sugerido por la configuración (solo altas)
@@ -341,8 +361,8 @@ function Form({
             )
           })}
         </div>
-        <Collapse open={subs.length > 0}>
-          <div className="mt-2.5 flex flex-wrap gap-1.5 rounded-2xl bg-surface-2 p-2">
+        <Collapse open={!!currentGroup}>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface-2 p-2">
             {subs.map((c) => {
               const active = c.id === categoria
               return (
@@ -363,6 +383,41 @@ function Form({
                 </motion.button>
               )
             })}
+            {nuevaSub === null ? (
+              <button
+                type="button"
+                onClick={() => setNuevaSub(descripcion.trim())}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-border-strong px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-primary hover:text-primary"
+              >
+                <Plus className="h-3 w-3" /> Nueva
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                <input
+                  autoFocus
+                  value={nuevaSub}
+                  onChange={(e) => setNuevaSub(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter crea la subcategoría (no envía el formulario); Esc cancela
+                    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); crearSub() }
+                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNuevaSub(null) }
+                  }}
+                  placeholder={`Nueva en ${currentGroup?.nombre ?? ''}`}
+                  className="h-7 w-44 rounded-full border border-primary/40 bg-surface px-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <button
+                  type="button"
+                  onClick={crearSub}
+                  disabled={creandoSub || !nuevaSub.trim()}
+                  className="inline-flex h-7 items-center rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                >
+                  {creandoSub ? '…' : 'Crear'}
+                </button>
+                <button type="button" onClick={() => setNuevaSub(null)} className="px-1 text-xs text-muted hover:text-foreground">
+                  Cancelar
+                </button>
+              </span>
+            )}
           </div>
         </Collapse>
       </div>
