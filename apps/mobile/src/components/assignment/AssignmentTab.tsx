@@ -81,9 +81,8 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
   const progressPercent    = totalEgresos > 0 ? (assignedCount / totalEgresos) * 100 : 0
   const allAssigned        = realUnassigned === 0 && totalEgresos > 0
 
-  // Auto-asignar: el plan (capacidad + cercanía por fecha; divide un egreso en
-  // la menor cantidad de ingresos si uno solo no alcanza) vive en core y lo
-  // comparten mobile y desktop.
+  // Auto-asignar: el plan (por fecha: último ingreso cobrado hasta el día del
+  // egreso; divide si no alcanza) vive en core y lo comparten mobile y desktop.
   async function autoAssign() {
     const plan = planAutoAssign(ingresos, egresos, base, s)
     if (plan.length === 0) return

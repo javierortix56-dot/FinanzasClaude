@@ -2,21 +2,27 @@ import { Asignacion, Currency, Settings, Transaction } from '../types'
 import { toBase, txToBase, txMonth } from './currency'
 import { necesitaRespaldo } from './tarjetas'
 
-/** Ingresos que se prueban combinados al dividir un egreso (2^n combinaciones) */
-const MAX_INGRESOS_COMBINADOS = 16
+/** Día (YYYY-MM-DD) de un movimiento, para comparar fechas sin la hora */
+const dia = (t: Transaction) => {
+  const d = t.fecha.toDate()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 /**
  * Plan de auto-asignación de egresos sin ingreso de respaldo (compartido por
  * mobile y desktop). Incluye los egresos "huérfanos" (asignados a ingresos que
- * ya no existen). Para cada egreso, de mayor a menor:
+ * ya no existen). Manda la fecha:
  *
- * 1. Si un solo ingreso lo cubre, va entero al más cercano en fecha.
- * 2. Si no, se divide en la MENOR cantidad de ingresos posible; entre las
- *    combinaciones con esa cantidad, la de ingresos más cercanos en fecha.
- *    Se llena primero el más cercano y el último toma lo que falta.
- * 3. Si ni todos juntos alcanzan, se usa todo lo disponible y lo que falta
- *    queda sobre el ingreso más grande (su disponible queda en negativo, a la
- *    vista).
+ * 1. Los egresos se procesan en orden cronológico: lo que se paga primero
+ *    consume primero la plata disponible.
+ * 2. Un egreso se respalda con el último ingreso cobrado en su fecha o antes.
+ *    Si no alcanza, se divide y sigue con los anteriores (del más reciente al
+ *    más viejo).
+ * 3. Solo si lo cobrado hasta esa fecha no alcanza (p. ej. gastos del 1 al 3,
+ *    antes del primer sueldo), completa con los ingresos posteriores, del más
+ *    próximo en adelante.
+ * 4. Si no alcanza ni con todos, lo que falta queda sobre el ingreso que le
+ *    corresponde por fecha (su disponible queda en negativo, a la vista).
  */
 export function planAutoAssign(
   ingresos: Transaction[],
@@ -38,44 +44,40 @@ export function planAutoAssign(
   })
   const cap = (t: Transaction) => Math.max(capacity.get(t.id!) ?? 0, 0)
 
-  // Primero los egresos más grandes para mejor empaquetado
-  const ordered = [...unassigned].sort(
-    (a, b) => txToBase(b, base, s) - txToBase(a, base, s),
+  // Cronológico; el mismo día, primero el más grande
+  const ordered = [...unassigned].sort((a, b) =>
+    dia(a).localeCompare(dia(b)) || txToBase(b, base, s) - txToBase(a, base, s),
   )
 
   return ordered.map((exp) => {
     const expBase = txToBase(exp, base, s)
-    const expTime = exp.fecha.toDate().getTime()
-    const cercania = (t: Transaction) => Math.abs(t.fecha.toDate().getTime() - expTime)
-    const porCercania = (a: Transaction, b: Transaction) => cercania(a) - cercania(b)
+    const d = dia(exp)
 
-    // 1. Un solo ingreso alcanza: el más cercano en fecha
-    const elegibles = ingresos.filter((inc) => cap(inc) >= expBase - 0.005)
-    if (elegibles.length > 0) {
-      const target = [...elegibles].sort(porCercania)[0]
-      capacity.set(target.id!, (capacity.get(target.id!) ?? 0) - expBase)
-      return { exp, asignaciones: [{ ingresoId: target.id!, monto: exp.monto }] }
-    }
+    // Orden de preferencia: cobrados hasta esa fecha (el más reciente primero)
+    // y después los posteriores (el más próximo primero). El mismo día, el de
+    // más disponible primero para dividir menos.
+    const mismoDia = (a: Transaction, b: Transaction) => cap(b) - cap(a)
+    const antes = ingresos.filter((i) => dia(i) <= d)
+      .sort((a, b) => dia(b).localeCompare(dia(a)) || mismoDia(a, b))
+    const despues = ingresos.filter((i) => dia(i) > d)
+      .sort((a, b) => dia(a).localeCompare(dia(b)) || mismoDia(a, b))
+    const preferencia = [...antes, ...despues]
 
-    // 2. Dividir en la menor cantidad de ingresos (entre los que tienen disponible)
-    const conLugar = ingresos.filter((inc) => cap(inc) > 0.005)
-    const grupo = menorGrupo(conLugar, expBase, cap, cercania)
-
-    // Partes en moneda base: se llena primero el más cercano en fecha
     const partes: { inc: Transaction; base: number }[] = []
     let falta = expBase
-    for (const inc of (grupo ?? conLugar).sort(porCercania)) {
+    for (const inc of preferencia) {
       if (falta <= 0.005) break
       const parte = Math.min(cap(inc), falta)
+      if (parte <= 0.005) continue
       partes.push({ inc, base: parte })
       falta -= parte
     }
-    // 3. No alcanza ni con todos: lo que falta va al ingreso más grande
+    // No alcanza ni con todos: el resto va al que le corresponde por fecha
     if (falta > 0.005) {
-      const mayor = [...ingresos].sort((a, b) => txToBase(b, base, s) - txToBase(a, base, s))[0]
-      const existente = partes.find((p) => p.inc.id === mayor.id)
+      const destino = preferencia[0]
+      const existente = partes.find((p) => p.inc.id === destino.id)
       if (existente) existente.base += falta
-      else partes.push({ inc: mayor, base: falta })
+      else partes.unshift({ inc: destino, base: falta })
     }
     for (const p of partes) capacity.set(p.inc.id!, (capacity.get(p.inc.id!) ?? 0) - p.base)
 
@@ -92,40 +94,4 @@ export function planAutoAssign(
     })
     return { exp, asignaciones }
   })
-}
-
-/**
- * La combinación con menos ingresos cuyo disponible cubre `monto`; en empate,
- * la de ingresos más cercanos en fecha. null si ni todos juntos alcanzan.
- */
-function menorGrupo(
-  ingresos: Transaction[],
-  monto: number,
-  cap: (t: Transaction) => number,
-  cercania: (t: Transaction) => number,
-): Transaction[] | null {
-  const total = ingresos.reduce((a, t) => a + cap(t), 0)
-  if (total < monto - 0.005) return null
-
-  // Cantidad mínima: tomando los de mayor disponible primero
-  const porCapacidad = [...ingresos].sort((a, b) => cap(b) - cap(a))
-  let k = 0
-  for (let suma = 0; suma < monto - 0.005; k++) suma += cap(porCapacidad[k])
-
-  // Con muchos ingresos no se prueban todas las combinaciones
-  if (ingresos.length > MAX_INGRESOS_COMBINADOS) return porCapacidad.slice(0, k)
-
-  let mejor: Transaction[] | null = null
-  let mejorDist = Infinity
-  const n = ingresos.length
-  for (let mask = 1; mask < 1 << n; mask++) {
-    let bits = 0
-    for (let m = mask; m; m &= m - 1) bits++
-    if (bits !== k) continue
-    const grupo = ingresos.filter((_, i) => mask & (1 << i))
-    if (grupo.reduce((a, t) => a + cap(t), 0) < monto - 0.005) continue
-    const dist = grupo.reduce((a, t) => a + cercania(t), 0)
-    if (dist < mejorDist) { mejor = grupo; mejorDist = dist }
-  }
-  return mejor
 }

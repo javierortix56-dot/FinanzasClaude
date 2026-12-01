@@ -108,9 +108,8 @@ export default function AsignacionesPage() {
     })
   }
 
-  // Auto-asignación por capacidad del ingreso + cercanía de fecha (misma
-  // lógica que mobile). La anterior elegía solo por fecha y podía cargar
-  // todo sobre un ingreso chico. Se puede deshacer.
+  // Auto-asignación por fecha: cada egreso, al último ingreso cobrado hasta
+  // ese día (misma lógica que mobile, ver planAutoAssign). Se puede deshacer.
   async function autoAsignar() {
     if (sinAsignar.length === 0) return showToast('No hay egresos sin asignar', 'error')
     if (ingresos.length === 0) return showToast('No hay ingresos para asignar', 'error')
