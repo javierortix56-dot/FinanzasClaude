@@ -17,9 +17,9 @@ import { cloneMonthTransactions, createRecurringTransactions, countMonthTransact
 import { shiftMonth, monthLabel } from '@finanzas/core/lib/constants'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { currentThemePref, setThemePref, subscribeTheme, ThemePref } from '@/lib/theme'
-import { CategoryGroup, FuenteCambio, Settings, Tarjeta } from '@finanzas/core/types'
+import { CategoryGroup, FuenteCambio, PrecioCambioCOP, Settings, Tarjeta } from '@finanzas/core/types'
 import { HORMIGA_DEFAULT } from '@finanzas/core/lib/resumenAnalisis'
-import { cambiarFuenteCambio, syncCotizaciones, mensajeSync, haceCuanto, FUENTES_CAMBIO } from '@finanzas/core/lib/cotizaciones'
+import { cambiarFuenteCambio, cambiarPrecioCambio, syncCotizaciones, mensajeSync, haceCuanto, FUENTES_CAMBIO, PRECIOS_ARS, PRECIOS_COP, PRECIOS_DEFAULT } from '@finanzas/core/lib/cotizaciones'
 import { PageScroll } from '@/components/shell/PageScroll'
 import { agregarTarjeta, renombrarTarjeta, eliminarTarjeta } from '@finanzas/core/lib/tarjetas'
 import { categoriasCupo, guardarCategoriasCupo } from '@finanzas/core/lib/modoGasto'
@@ -69,6 +69,20 @@ export default function AjustesPage() {
       const r = await cambiarFuenteCambio(settings, f)
       const m = mensajeSync(r, `Cotización ${FUENTES_CAMBIO.find((x) => x.value === f)?.label} aplicada`)
       showToast(m?.texto ?? 'Tipo de cambio manual', m?.tipo ?? 'success')
+    } catch {
+      showToast('No se pudo actualizar la cotización', 'error')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const precios = settings.precioCambio ?? PRECIOS_DEFAULT
+
+  async function handlePrecio(moneda: 'ARS' | 'COP', p: PrecioCambioCOP) {
+    setSyncing(true)
+    try {
+      const m = mensajeSync(await cambiarPrecioCambio(settings, moneda, p), 'Precio de cotización aplicado')
+      showToast(m?.texto ?? 'Precio guardado', m?.tipo ?? 'success')
     } catch {
       showToast('No se pudo actualizar la cotización', 'error')
     } finally {
@@ -148,8 +162,24 @@ export default function AjustesPage() {
 
         {fuente !== 'manual' ? (
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] items-center gap-4">
-            <RateValue label="ARS por USD" value={settings.tipoCambio.ARS_USD} />
-            <RateValue label="COP por USD (TRM)" value={settings.tipoCambio.COP_USD} />
+            <div className="space-y-2">
+              <RateValue label="ARS por USD" value={settings.tipoCambio.ARS_USD} />
+              <Segmented
+                id="ajustes-precio-ars"
+                value={precios.ARS}
+                onChange={(p) => { if (!syncing) handlePrecio('ARS', p) }}
+                options={PRECIOS_ARS}
+              />
+            </div>
+            <div className="space-y-2">
+              <RateValue label={`COP por USD${precios.COP === 'trm' ? ' (TRM)' : ''}`} value={settings.tipoCambio.COP_USD} />
+              <Segmented
+                id="ajustes-precio-cop"
+                value={precios.COP}
+                onChange={(p) => { if (!syncing) handlePrecio('COP', p) }}
+                options={PRECIOS_COP}
+              />
+            </div>
             <div className="flex flex-col items-start sm:items-end gap-1">
               <Button variant="secondary" size="sm" onClick={handleSyncAhora} disabled={syncing}>
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />

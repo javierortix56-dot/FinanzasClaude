@@ -134,10 +134,19 @@ export interface ExchangeRateRecord {
   COP_USD: number
   /** Origen del valor: 'mep' | 'oficial' | 'blue' (promedio mensual automático) o ausente si se cargó a mano */
   fuente?: string
+  /** Precio ARS con el que se calculó el promedio ('compra' | 'venta' | 'promedio'); ausente = 'venta' (registros anteriores) */
+  precioARS?: string
 }
 
 /** De dónde sale el tipo de cambio ARS/USD. COP siempre usa la TRM oficial en modo automático. */
 export type FuenteCambio = 'mep' | 'oficial' | 'blue' | 'manual'
+
+/** Qué punta de la cotización se usa para convertir */
+export type PrecioCambio = 'compra' | 'venta' | 'promedio'
+/** COP además admite la TRM oficial (valor único, sin compra/venta) */
+export type PrecioCambioCOP = 'trm' | PrecioCambio
+/** Precio elegido por divisa. Por defecto: ARS 'venta', COP 'trm' */
+export interface PreciosCambio { ARS: PrecioCambio; COP: PrecioCambioCOP }
 
 export interface Category {
   id: string
@@ -172,6 +181,8 @@ export interface Settings {
   historialTipoCambio: ExchangeRateRecord[]
   /** Fuente de la cotización (por defecto MEP automático) */
   fuenteCambio?: FuenteCambio
+  /** Precio (compra/venta/promedio) usado para cada divisa en modo automático */
+  precioCambio?: PreciosCambio
   /** ISO de la última sincronización automática de cotizaciones */
   cambioActualizado?: string | null
   categoriasGasto: CategoryGroup[]

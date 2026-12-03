@@ -27,7 +27,7 @@ import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { signOut } from '@finanzas/core/lib/auth'
 import { pushSoportado, getSuscripcionActual, activarPush, desactivarPush } from '@finanzas/core/lib/push'
 import { updateSettings } from '@finanzas/core/lib/settings'
-import { cambiarFuenteCambio, syncCotizaciones, mensajeSync, ResultadoSync, haceCuanto, FUENTES_CAMBIO } from '@finanzas/core/lib/cotizaciones'
+import { cambiarFuenteCambio, cambiarPrecioCambio, syncCotizaciones, mensajeSync, ResultadoSync, haceCuanto, FUENTES_CAMBIO, PRECIOS_ARS, PRECIOS_COP, PRECIOS_DEFAULT } from '@finanzas/core/lib/cotizaciones'
 import {
   deleteMonthTransactions,
   restoreTransactions,
@@ -39,7 +39,7 @@ import { exportBackup, downloadBackup, importBackup, parseBackupFile } from '@fi
 import { monthLabel, SHARED_USER_ID } from '@finanzas/core/lib/constants'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { Category, CategoryGroup, AhorroLink, Currency, FuenteCambio, Settings } from '@finanzas/core/types'
+import { Category, CategoryGroup, AhorroLink, Currency, FuenteCambio, PrecioCambioCOP, Settings } from '@finanzas/core/types'
 import { HORMIGA_DEFAULT } from '@finanzas/core/lib/resumenAnalisis'
 
 const CategoryModal = dynamic(() => import('@/components/ajustes/CategoryModal'), { ssr: false })
@@ -167,6 +167,20 @@ export default function AjustesPage() {
     setSyncing(true)
     try {
       mostrarResultado(await cambiarFuenteCambio(settings, f))
+    } catch (err) {
+      setRateError('No se pudo actualizar: ' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handlePrecio(moneda: 'ARS' | 'COP', p: PrecioCambioCOP) {
+    if (!settings) return
+    setRateError(null)
+    setRateWarning(null)
+    setSyncing(true)
+    try {
+      mostrarResultado(await cambiarPrecioCambio(settings, moneda, p))
     } catch (err) {
       setRateError('No se pudo actualizar: ' + (err instanceof Error ? err.message : String(err)))
     } finally {
@@ -683,10 +697,22 @@ export default function AjustesPage() {
                     <span className="text-gray-500">1 USD</span>
                     <span className="font-semibold">ARS {s.tipoCambio.ARS_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })}</span>
                   </div>
-                  <div className="flex justify-between text-sm tabular-nums">
+                  <Segmented
+                    id="precio-ars"
+                    value={(s.precioCambio ?? PRECIOS_DEFAULT).ARS}
+                    onChange={(p) => { if (!syncing) handlePrecio('ARS', p) }}
+                    options={PRECIOS_ARS}
+                  />
+                  <div className="flex justify-between text-sm tabular-nums pt-1.5">
                     <span className="text-gray-500">1 USD</span>
                     <span className="font-semibold">COP {s.tipoCambio.COP_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })}</span>
                   </div>
+                  <Segmented
+                    id="precio-cop"
+                    value={(s.precioCambio ?? PRECIOS_DEFAULT).COP}
+                    onChange={(p) => { if (!syncing) handlePrecio('COP', p) }}
+                    options={PRECIOS_COP}
+                  />
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[11px] text-gray-500">Actualizado {haceCuanto(s.cambioActualizado)}</span>
                     <button
