@@ -8,7 +8,7 @@ import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Input, Label } from '@/components/ui/input'
+import { Input, Label, Select } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import Collapse from '@/components/ui/Collapse'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -21,7 +21,7 @@ import { CategoryGroup, FuenteCambio, Settings, Tarjeta } from '@finanzas/core/t
 import { HORMIGA_DEFAULT } from '@finanzas/core/lib/resumenAnalisis'
 import { cambiarFuenteCambio, syncCotizaciones, mensajeSync, haceCuanto, FUENTES_CAMBIO } from '@finanzas/core/lib/cotizaciones'
 import { PageScroll } from '@/components/shell/PageScroll'
-import { agregarTarjeta, renombrarTarjeta, eliminarTarjeta } from '@finanzas/core/lib/tarjetas'
+import { agregarTarjeta, eliminarTarjeta, borradorTarjeta, guardarBorradorTarjeta, descripcionTarjeta, BorradorTarjeta } from '@finanzas/core/lib/tarjetas'
 import { categoriasCupo, guardarCategoriasCupo } from '@finanzas/core/lib/modoGasto'
 import { crearSubcategoria } from '@finanzas/core/lib/consumos'
 
@@ -188,7 +188,7 @@ export default function AjustesPage() {
 
       <Section
         title="Tarjetas de crédito"
-        sub="Un egreso asignado a una tarjeta se paga el mes siguiente: su pago se genera solo e incluye las cuotas con el mismo nombre de tarjeta."
+        sub="Un egreso asignado a una tarjeta se paga en el próximo vencimiento: su pago se genera solo e incluye las cuotas con el mismo nombre de tarjeta."
         delay={0.05}
       >
         <TarjetasAjustes settings={settings} />
@@ -274,12 +274,12 @@ function RateValue({ label, value }: { label: string; value: number }) {
   )
 }
 
-/** Alta, renombre y baja de tarjetas de crédito */
+/** Alta, datos y baja de tarjetas de crédito */
 function TarjetasAjustes({ settings }: { settings: Settings }) {
   const showToast = useUIStore((s) => s.showToast)
   const tarjetas = settings.tarjetas ?? []
   const [nombre, setNombre] = useState('')
-  const [editando, setEditando] = useState<{ id: string; nombre: string } | null>(null)
+  const [editando, setEditando] = useState<{ id: string; b: BorradorTarjeta } | null>(null)
   const [borrar, setBorrar] = useState<Tarjeta | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -297,41 +297,72 @@ function TarjetasAjustes({ settings }: { settings: Settings }) {
     }
   }
 
+  const set = (k: keyof BorradorTarjeta, v: string) => setEditando((e) => (e ? { ...e, b: { ...e.b, [k]: v } } : e))
+
   return (
     <div className="space-y-2">
       {tarjetas.length === 0 && (
         <p className="text-sm text-muted">Todavía no agregaste tarjetas.</p>
       )}
       {tarjetas.map((t) => (
-        <div key={t.id} className="flex items-center gap-3 rounded-xl bg-surface-2 p-3">
-          <span className="h-9 w-9 shrink-0 rounded-xl inline-flex items-center justify-center text-white" style={{ background: t.color }}>
-            <CreditCard className="h-4 w-4" />
-          </span>
-          {editando?.id === t.id ? (
+        <div key={t.id} className="rounded-xl bg-surface-2 p-3">
+          <div className="flex items-center gap-3">
+            <span className="h-9 w-9 shrink-0 rounded-xl inline-flex items-center justify-center text-white" style={{ background: t.color }}>
+              <CreditCard className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold truncate">{t.nombre}</div>
+              <div className="text-xs text-muted">{descripcionTarjeta(t, settings)} · cuotas desde {monthLabel(t.desde)}</div>
+            </div>
+            <Button size="icon" variant="ghost" title="Editar" onClick={() => setEditando(editando?.id === t.id ? null : { id: t.id, b: borradorTarjeta(t) })}>
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button size="icon" variant="ghost" title="Eliminar" onClick={() => setBorrar(t)}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+          {editando?.id === t.id && (
             <form
-              className="flex flex-1 items-center gap-2"
+              className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4"
               onSubmit={async (e) => {
                 e.preventDefault()
-                if (await run(() => renombrarTarjeta(settings, t.id, editando.nombre), 'Tarjeta renombrada')) setEditando(null)
+                if (await run(() => guardarBorradorTarjeta(settings, t, editando.b), 'Tarjeta guardada')) setEditando(null)
               }}
             >
-              <Input autoFocus value={editando.nombre} onChange={(e) => setEditando({ id: t.id, nombre: e.target.value })} className="h-9" />
-              <Button type="submit" size="sm" disabled={busy || !editando.nombre.trim()}>Guardar</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setEditando(null)}>Cancelar</Button>
-            </form>
-          ) : (
-            <>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold truncate">{t.nombre}</div>
-                <div className="text-xs text-muted">Cuotas incluidas desde {monthLabel(t.desde)}</div>
+              <CampoTarjeta label="Nombre" className="col-span-2">
+                <Input autoFocus value={editando.b.nombre} onChange={(e) => set('nombre', e.target.value)} className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Nombre en el resumen" hint="Solo si el banco la nombra distinto" className="col-span-2">
+                <Input value={editando.b.emisorResumen} onChange={(e) => set('emisorResumen', e.target.value)} placeholder="p. ej. BBVA Mastercard" className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Día de cierre" hint="Sin indicar: fin de mes">
+                <Input inputMode="numeric" value={editando.b.diaCierre} onChange={(e) => set('diaCierre', e.target.value)} placeholder="p. ej. 26" className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Día de vencimiento" hint="Si no hay resumen">
+                <Input inputMode="numeric" value={editando.b.diaVencimiento} onChange={(e) => set('diaVencimiento', e.target.value)} placeholder="10" className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Límite (ARS)">
+                <Input inputMode="decimal" value={editando.b.limite} onChange={(e) => set('limite', e.target.value)} placeholder="Opcional" className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Tasa mensual (TEM %)" hint="Si el resumen no la trae">
+                <Input inputMode="decimal" value={editando.b.temDefecto} onChange={(e) => set('temDefecto', e.target.value)} placeholder="p. ej. 6,59" className="h-9" />
+              </CampoTarjeta>
+              <CampoTarjeta label="Categoría del pago" hint="Una línea planificada con esta categoría se une al pago de la tarjeta" className="col-span-2 lg:col-span-4">
+                <Select value={editando.b.categoriaPago} onChange={(e) => set('categoriaPago', e.target.value)} className="h-9">
+                  <option value="">Automática (la que se llama igual)</option>
+                  {settings.categoriasGasto.filter((g) => g.activa !== false).map((g) => (
+                    <optgroup key={g.id} label={g.nombre}>
+                      <option value={g.id}>{g.nombre}</option>
+                      {g.subcategorias.map((c) => <option key={c.id} value={c.id}>{g.nombre} › {c.nombre}</option>)}
+                    </optgroup>
+                  ))}
+                </Select>
+              </CampoTarjeta>
+              <div className="col-span-2 lg:col-span-4 flex justify-end gap-2">
+                <Button type="button" size="sm" variant="ghost" onClick={() => setEditando(null)}>Cancelar</Button>
+                <Button type="submit" size="sm" disabled={busy || !editando.b.nombre.trim()}>{busy ? 'Guardando…' : 'Guardar'}</Button>
               </div>
-              <Button size="icon" variant="ghost" title="Renombrar" onClick={() => setEditando({ id: t.id, nombre: t.nombre })}>
-                <Pencil className="h-4 w-4" />
-              </Button>
-              <Button size="icon" variant="ghost" title="Eliminar" onClick={() => setBorrar(t)}>
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </>
+            </form>
           )}
         </div>
       ))}
@@ -363,6 +394,16 @@ function TarjetasAjustes({ settings }: { settings: Settings }) {
         onCancel={() => setBorrar(null)}
       />
     </div>
+  )
+}
+
+function CampoTarjeta({ label, hint, className, children }: { label: string; hint?: string; className?: string; children: React.ReactNode }) {
+  return (
+    <label className={`block ${className ?? ''}`}>
+      <span className="block text-xs font-semibold text-muted mb-1">{label}</span>
+      {children}
+      {hint && <span className="block mt-1 text-[11px] text-muted-2">{hint}</span>}
+    </label>
   )
 }
 

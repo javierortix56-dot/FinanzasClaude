@@ -23,8 +23,8 @@ import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { AbonoTarjeta, Asignacion, Currency, Transaction, TransactionType } from '@finanzas/core/types'
-import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
-import { abonosDe, detallePago, guardarAbonos, nuevoIdAbono, presentarPago, tarjetaDe, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
+import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth, getCatFromSettings } from '@finanzas/core/lib/constants'
+import { abonosDe, detallePago, guardarAbonos, mesPagoDeConsumo, nuevoIdAbono, presentarPago, tarjetaDe, tarjetaDeCategoriaPago, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
 import { cn } from '@finanzas/core/lib/utils'
 
 interface Props {
@@ -185,6 +185,17 @@ function Form({
   const ahorroOptions = assets.filter((a) => a.clase === 'activo')
 
   const canSave = montoNum > 0 && !!categoria && !saving
+
+  // La categoría es el pago de una tarjeta: no es una compra. Esa tarjeta no se
+  // ofrece como medio (sería pagarla consigo misma) y se puede abrir su pago.
+  const tarjetaPagada = tipo === 'egreso' ? tarjetaDeCategoriaPago(categoria, s) : undefined
+  const pagoAuto = tarjetaPagada
+    ? transactions.find((t) => t.pagoTarjeta?.tarjetaId === tarjetaPagada.id && t.pagoTarjeta.mes === fecha.slice(0, 7) && t.pagoTarjeta.moneda === moneda)
+    : undefined
+  const tarjetasMedio = (s.tarjetas ?? []).filter((t) => t.id !== tarjetaPagada?.id)
+  useEffect(() => {
+    if (tarjetaPagada && ingresoId === `tc:${tarjetaPagada.id}`) setIngresoId('')
+  }, [tarjetaPagada, ingresoId])
 
   async function handleSave() {
     if (!(montoNum > 0)) return showToast('Ingresá un monto válido', 'error')
@@ -452,6 +463,22 @@ function Form({
         </div>
       </div>
 
+      {tarjetaPagada && (
+        <div className="rounded-xl bg-amber-500/10 px-3.5 py-3 text-[12.5px] leading-snug">
+          <p>
+            <b>{getCatFromSettings(categoria, s)?.nombre ?? 'Esta categoría'}</b> es el pago de la tarjeta <b>{tarjetaPagada.nombre}</b>, no una compra.
+            {pagoAuto
+              ? ` El pago de ${monthLabel(fecha.slice(0, 7))} ya existe: ahí se cargan los abonos, en una o varias veces.`
+              : ' Si se guarda acá, se une al pago automático de la tarjeta como lo planificado.'}
+          </p>
+          {pagoAuto && (
+            <Button type="button" size="sm" className="mt-2" onClick={() => { onClose(); useUIStore.getState().openEditModal(pagoAuto) }}>
+              Abrir el pago de {monthLabel(fecha.slice(0, 7))}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Asignación y ahorro (solo egresos) */}
       <Collapse open={tipo === 'egreso'}>
         <div className="grid grid-cols-2 gap-3">
@@ -471,9 +498,9 @@ function Form({
                   ))}
                 </optgroup>
               )}
-              {(s.tarjetas ?? []).length > 0 && (
-                <optgroup label="Tarjetas (se paga el mes siguiente)">
-                  {(s.tarjetas ?? []).map((t) => (
+              {tarjetasMedio.length > 0 && (
+                <optgroup label="Tarjetas (se paga en el próximo vencimiento)">
+                  {tarjetasMedio.map((t) => (
                     <option key={t.id} value={`tc:${t.id}`}>{t.nombre}</option>
                   ))}
                 </optgroup>
@@ -481,7 +508,7 @@ function Form({
             </Select>
             {ingresoId.startsWith('tc:') && (
               <p className="mt-1.5 text-[11px] text-muted">
-                Se suma al pago de {monthLabel(shiftMonth(fecha.slice(0, 7), 1))}.
+                Se suma al pago de {monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(ingresoId.slice(3), s)))}.
               </p>
             )}
           </div>
