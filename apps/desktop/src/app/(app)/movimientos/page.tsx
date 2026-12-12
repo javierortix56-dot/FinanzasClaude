@@ -122,13 +122,15 @@ export default function MovimientosPage() {
     setOpen(true)
   }
 
-  // Ingresos y pagos de tarjeta: alternan. Gastos con cupo: se registran en
-  // la app móvil (llenan el cupo). Pagos únicos: se pide el monto real.
+  // Ingresos: alternan. Pagos de tarjeta: se abren para registrar los abonos.
+  // Gastos con cupo: se registran en la app móvil (llenan el cupo). Pagos
+  // únicos: se pide el monto real.
   const [pagando, setPagando] = useState<Transaction | null>(null)
   async function toggleEjecutado(t: Transaction) {
     if (!t.id) return
+    if (t.pagoTarjeta) { setEditing(t); setOpen(true); return }
     try {
-      if (t.tipo !== 'egreso' || t.pagoTarjeta) {
+      if (t.tipo !== 'egreso') {
         await markEjecutado(t.id, !t.ejecutado)
         showToast(t.ejecutado ? 'Marcado como pendiente' : 'Marcado como cobrado')
       } else if (t.ejecutado) {

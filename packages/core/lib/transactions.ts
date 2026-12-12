@@ -1,6 +1,7 @@
 import { supabase, SHARED_UUID } from './supabase'
 import { useTransactionStore } from '../store/useTransactionStore'
 import { Asignacion, Transaction } from '../types'
+import { reasignarAbonos } from './abonos'
 
 /**
  * Lee las asignaciones de un egreso desde children.
@@ -176,16 +177,26 @@ export async function updateTransaction(id: string, data: Partial<Omit<Transacti
   if (data.montoPlanificado !== undefined) childrenFields.montoPlanificado = data.montoPlanificado
   if (data.noPlanificado !== undefined) childrenFields.noPlanificado = data.noPlanificado
 
+  let patch: Partial<Omit<Transaction, 'id'>> = data
   if (Object.keys(childrenFields).length > 0) {
     const { data: current } = await supabase
       .from('movimientos').select('children').eq('id', id).single()
+    // Un pago de tarjeta con abonos: si se cambian sus ingresos desde afuera
+    // (pantalla de asignaciones, auto-asignar, deshacer), los abonos se reparten
+    // entre los ingresos nuevos para que la sincronización no los revierta.
+    const pago = current?.children?.pagoTarjeta
+    if (data.asignaciones !== undefined && data.pagoTarjeta === undefined && Array.isArray(pago?.abonos)) {
+      const pagoTarjeta = { ...pago, abonos: reasignarAbonos(pago.abonos, data.asignaciones) }
+      childrenFields.pagoTarjeta = pagoTarjeta
+      patch = { ...data, pagoTarjeta }
+    }
     partial.children = { ...(current?.children ?? {}), ...childrenFields }
   }
 
   const { error } = await supabase.from('movimientos').update(partial).eq('id', id)
   if (error) throw error
   // Optimista: mergear los cambios en el store (re-ubica de mes si cambió la fecha)
-  useTransactionStore.getState().patchTransaction(id, data)
+  useTransactionStore.getState().patchTransaction(id, patch)
 }
 
 export async function deleteTransaction(id: string) {
