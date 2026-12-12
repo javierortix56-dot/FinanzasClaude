@@ -10,7 +10,7 @@ import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
 import { addTransaction, updateTransaction, cloneTransactionToMonth, moveTransactionToMonth } from '@finanzas/core/lib/transactions'
 import { SHARED_USER_ID, SHARED_USERS, formatAmount, getParentGroup, getCatFromSettings, toLocalDateString, monthLabel, shiftMonth, DEFAULT_GASTO_CATEGORY_GROUPS, DEFAULT_INGRESO_CATEGORY_GROUPS } from '@finanzas/core/lib/constants'
-import { tarjetaDe, esConsumoTarjeta } from '@finanzas/core/lib/tarjetas'
+import { tarjetaDe, esConsumoTarjeta, tarjetaDeCategoriaPago, mesPagoDeConsumo } from '@finanzas/core/lib/tarjetas'
 import PagoTarjetaSheet from '@/components/transactions/PagoTarjetaSheet'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { adjustAssetSaldo } from '@finanzas/core/lib/assets'
@@ -88,7 +88,7 @@ function toInputStr(v: number): string {
 }
 
 export default function TransactionModal() {
-  const { isTransactionModalOpen, editingTransaction, closeTransactionModal, showToast } = useUIStore()
+  const { isTransactionModalOpen, editingTransaction, closeTransactionModal, showToast, openEditModal } = useUIStore()
   const { settings, hideAmounts } = useSettingsStore()
   const { transactions } = useTransactionStore()
   const { monedaBase } = useAuthStore()
@@ -270,6 +270,17 @@ export default function TransactionModal() {
     }
     return m
   }, [transactions, editingTransaction, base, s])
+
+  // La categoría es el pago de una tarjeta: no es una compra. Esa tarjeta no se
+  // ofrece como medio (sería pagarla consigo misma) y se puede abrir su pago.
+  const tarjetaPagada = tipo === 'egreso' ? tarjetaDeCategoriaPago(categoria, s) : undefined
+  const pagoAuto = tarjetaPagada
+    ? transactions.find((t) => t.pagoTarjeta?.tarjetaId === tarjetaPagada.id && t.pagoTarjeta.mes === fecha.slice(0, 7) && t.pagoTarjeta.moneda === moneda)
+    : undefined
+  const tarjetasMedio = (s.tarjetas ?? []).filter((t) => t.id !== tarjetaPagada?.id)
+  useEffect(() => {
+    if (tarjetaPagada && tarjetaId === tarjetaPagada.id) setTarjetaId('')
+  }, [tarjetaPagada, tarjetaId])
 
   // Cambiar de pestaña descarta la elección de las otras: lo que se ve es lo que se guarda
   function cambiarPago(t: PayTab) {
@@ -754,6 +765,27 @@ export default function TransactionModal() {
         </AnimatePresence>
       </div>
 
+      {/* ── Pago de una tarjeta: se registra en su propia hoja ── */}
+      {tarjetaPagada && (
+        <div className="rounded-[18px] bg-amber-500/[0.08] ring-1 ring-amber-500/25 px-3.5 py-3 space-y-2">
+          <p className="text-[12.5px] text-gray-700 leading-snug">
+            <b>{getCatFromSettings(categoria, s)?.nombre ?? 'Esta categoría'}</b> es el pago de la tarjeta <b>{tarjetaPagada.nombre}</b>, no una compra.
+            {pagoAuto
+              ? ` El pago de ${monthLabel(fecha.slice(0, 7))} ya existe: ahí se cargan los abonos, en una o varias veces.`
+              : ' Si se guarda acá, se une al pago automático de la tarjeta como lo planificado.'}
+          </p>
+          {pagoAuto && (
+            <button
+              type="button"
+              onClick={() => { haptic('light'); openEditModal(pagoAuto) }}
+              className="h-9 px-3.5 rounded-xl bg-primary text-white text-[12.5px] font-semibold"
+            >
+              Abrir el pago de {monthLabel(fecha.slice(0, 7))}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ── Se paga con: ingreso, tarjeta o después ── */}
       {tipo === 'egreso' && (
         <div>
@@ -875,13 +907,15 @@ export default function TransactionModal() {
                 </>
               )}
               {payTab === 'tarjeta' && (
-                (s.tarjetas ?? []).length === 0 ? (
+                tarjetasMedio.length === 0 ? (
                   <p className="px-2 py-3 text-xs text-gray-400">
-                    Todavía no hay tarjetas. Agregalas en Ajustes → Tarjetas de crédito.
+                    {tarjetaPagada
+                      ? `${tarjetaPagada.nombre} no puede pagarse con sí misma.`
+                      : 'Todavía no hay tarjetas. Agregalas en Ajustes → Tarjetas de crédito.'}
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {(s.tarjetas ?? []).map((t) => {
+                    {tarjetasMedio.map((t) => {
                       const sel = tarjetaId === t.id
                       return (
                         <motion.button
@@ -922,7 +956,7 @@ export default function TransactionModal() {
             </div>
             {payTab === 'tarjeta' && tarjetaId && (
               <p className="px-3.5 py-2.5 text-[11.5px] text-gray-500 bg-gray-500/[0.05] border-t border-hairline">
-                Se suma al pago de <b className="text-gray-700">{monthLabel(shiftMonth(fecha.slice(0, 7), 1))}</b>; no descuenta de los ingresos de este mes.
+                Se suma al pago de <b className="text-gray-700">{monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(tarjetaId, s)))}</b>; no descuenta de los ingresos de este mes.
               </p>
             )}
           </div>

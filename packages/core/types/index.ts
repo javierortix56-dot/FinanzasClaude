@@ -74,6 +74,16 @@ export interface Tarjeta {
    * Sin indicar: la categoría que se llama igual que la tarjeta.
    */
   categoriaPago?: string
+  /** Día de cierre del resumen (1–31). Un consumo después del cierre pasa al pago del mes subsiguiente. Sin indicar: cierre a fin de mes */
+  diaCierre?: number
+  /** Día de vencimiento (1–31) cuando no hay resumen que lo informe. Sin indicar: el 10 */
+  diaVencimiento?: number
+  /** Límite de compra en ARS */
+  limite?: number
+  /** Tasa efectiva mensual (%) para estimar intereses cuando no hay resumen con tasa */
+  temDefecto?: number
+  /** Nombre del emisor tal como figura en el resumen (p. ej. "BBVA Mastercard"). Sin indicar: se compara por nombre */
+  emisorResumen?: string
 }
 
 /**
@@ -119,6 +129,8 @@ export interface PagoTarjeta {
    * pasa al mes siguiente. Sin abonos: un solo abono implícito (el monto del movimiento).
    */
   abonos?: AbonoTarjeta[]
+  /** Tasa (%) con la que se estimaron los intereses cuando no hay resumen (la del último resumen o la de la tarjeta) */
+  temEstimada?: number
   /** Intereses estimados incluidos en saldoAnterior (por lo que pasó sin pagar el mes anterior) */
   interesesEstimados?: number
   /** Período del resumen cuyo cuadro de "cuotas a vencer" dio las cuotas (sin él: las cargadas a mano) */
