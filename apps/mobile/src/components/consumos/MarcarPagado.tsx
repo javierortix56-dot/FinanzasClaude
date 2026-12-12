@@ -29,13 +29,15 @@ const mesDe = (t: Transaction) => {
 
 /**
  * Lo que hace el check (o el swipe) de un movimiento:
- *  - ingreso o pago de tarjeta: alterna cobrado/pagado
+ *  - ingreso: alterna cobrado
+ *  - pago de tarjeta: abre el pago para registrar los abonos (puede ser en partes)
  *  - gasto con cupo (Mercado, Uber…): no se tilda; abre "Registrar gasto" con su categoría
  *  - pago único pendiente: pide el monto real y lo marca pagado
  *  - pago único ya pagado: vuelve a pendiente con lo planificado
  */
 export function alternarEjecutado(tx: Transaction, s: Settings) {
-  if (tx.tipo !== 'egreso' || tx.pagoTarjeta) { markEjecutado(tx.id!, !tx.ejecutado); return }
+  if (tx.pagoTarjeta) { useUIStore.getState().openEditModal(tx); return }
+  if (tx.tipo !== 'egreso') { markEjecutado(tx.id!, !tx.ejecutado); return }
   if (tx.ejecutado) { desmarcarPagado(tx); return }
   if (esCupo(tx.categoria, s)) {
     useUIStore.getState().showToast(`${getCatFromSettings(tx.categoria, s)?.nombre ?? 'Esta categoría'} tiene cupo: registre lo que gasta y se va llenando`)

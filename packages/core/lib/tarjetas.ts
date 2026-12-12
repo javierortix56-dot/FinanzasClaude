@@ -6,8 +6,11 @@
 // tarjeta y moneda). Ese pago se asigna a un ingreso como cualquier egreso.
 //
 // Pago del mes M = consumos de M−1 + cuotas que vencen en M + lo que quedó
-// sin pagar del pago de M−1. El monto del movimiento es el abono: por defecto
-// el total; si se abona menos, la diferencia pasa al pago de M+1 (sin intereses).
+// sin pagar del pago de M−1. El monto del movimiento es lo que se abona: por
+// defecto el total; si se abona menos, la diferencia pasa al pago de M+1 (con
+// intereses estimados según la tasa del resumen). El abono puede ser una lista
+// de abonos (pagoTarjeta.abonos), cada uno con fecha, monto, ingreso y si ya se
+// pagó: así se paga en partes y en varios movimientos dentro del mes.
 //
 // Para no contar dos veces el mismo dinero:
 //   - caja / balance / ingresos: cuentan los pagos, no los consumos con tarjeta
@@ -19,7 +22,7 @@ import { updateSettings } from './settings'
 import { shiftMonth, getCurrentMonth, getParentGroup } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
 import { useTransactionStore } from '../store/useTransactionStore'
-import { Asignacion, CompraCuotas, Currency, PagoTarjeta, ResumenDetalle, Settings, Tarjeta, Transaction } from '../types'
+import { AbonoTarjeta, Asignacion, CompraCuotas, Currency, PagoTarjeta, ResumenDetalle, Settings, Tarjeta, Transaction } from '../types'
 
 /** Categoría fija de los pagos de tarjeta (no aparece en los selectores) */
 export const CATEGORIA_PAGO_TARJETA = 'pago_tarjeta'
@@ -95,6 +98,79 @@ export function saldoQuePasa(t: Transaction): number {
   return t.pagoTarjeta ? r2(t.pagoTarjeta.total - t.monto) : 0
 }
 
+// ── Abonos ───────────────────────────────────────────────────────────────────
+
+export const totalAbonos = (abonos: AbonoTarjeta[]) => r2(abonos.reduce((s, a) => s + a.monto, 0))
+export const totalPagado = (abonos: AbonoTarjeta[]) => r2(abonos.filter((a) => a.pagado).reduce((s, a) => s + a.monto, 0))
+
+/** El pago queda pagado cuando todos sus abonos se pagaron (y hay algo abonado) */
+export const abonosCompletos = (abonos: AbonoTarjeta[]) => abonos.length > 0 && abonos.every((a) => a.pagado)
+
+/** De qué ingresos sale el pago: la suma de los abonos por ingreso */
+export function asignacionesDeAbonos(abonos: AbonoTarjeta[]): Asignacion[] {
+  const por = new Map<string, number>()
+  for (const a of abonos) if (a.ingresoId && a.monto > 0) por.set(a.ingresoId, (por.get(a.ingresoId) ?? 0) + a.monto)
+  return [...por].map(([ingresoId, monto]) => ({ ingresoId, monto: r2(monto) }))
+}
+
+export const nuevoIdAbono = () => `ab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+const isoDia = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/**
+ * Los abonos de un pago. Los pagos guardados antes de que existieran los abonos
+ * se leen como abonos implícitos: uno por ingreso asignado (y lo que no tiene
+ * ingreso aparte), con la fecha del pago y su estado de pagado.
+ */
+export function abonosDe(tx: Transaction): AbonoTarjeta[] {
+  const p = tx.pagoTarjeta
+  if (p?.abonos) return p.abonos
+  if (tx.monto <= 0) return []
+  const fecha = isoDia(tx.fecha.toDate())
+  const asig = tx.asignaciones.filter((a) => a.monto > 0)
+  const out: AbonoTarjeta[] = asig.map((a, i) => ({ id: `ab_implicito_${i}`, fecha, monto: r2(a.monto), ingresoId: a.ingresoId, pagado: tx.ejecutado }))
+  const resto = r2(tx.monto - asig.reduce((s, a) => s + a.monto, 0))
+  if (resto > 0.005) out.push({ id: `ab_implicito_${asig.length}`, fecha, monto: resto, ingresoId: null, pagado: tx.ejecutado })
+  return out
+}
+
+/**
+ * Guarda la lista de abonos de un pago: el monto del movimiento pasa a ser la
+ * suma, los ingresos salen de cada abono y queda pagado cuando se pagaron todos.
+ * Lo que falta para el total pasa al pago del mes siguiente (en la sincronización).
+ */
+export async function guardarAbonos(tx: Transaction, abonos: AbonoTarjeta[]): Promise<void> {
+  const p = tx.pagoTarjeta
+  if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
+  const limpios = abonos
+    .filter((a) => a.monto > 0)
+    .map((a) => ({ ...a, monto: r2(a.monto) }))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha))
+  const monto = totalAbonos(limpios)
+  const asignaciones = asignacionesDeAbonos(limpios)
+  const ejecutado = abonosCompletos(limpios)
+  const pagoTarjeta: PagoTarjeta = { ...p, abonos: limpios, abonoManual: Math.abs(monto - p.total) > 0.005 }
+  const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
+  const { error } = await supabase.from('movimientos').update({
+    amount: monto,
+    orig_amt: monto,
+    executed: ejecutado,
+    children: {
+      ...(current?.children ?? {}),
+      pagoTarjeta,
+      asignaciones,
+      asignadoA: asignaciones[0]?.ingresoId ?? null,
+    },
+  }).eq('id', tx.id)
+  if (error) throw error
+  useTransactionStore.getState().patchTransaction(tx.id, { monto, pagoTarjeta, asignaciones, ejecutado })
+  programarSyncPagos(0)
+}
+
+/** Vencimiento del pago (YYYY-MM-DD) si se conoce por un resumen */
+export const vencimientoDe = (p: PagoTarjeta) => p.resumen?.vencimiento ?? null
+
 export function tarjetaDe(id: string | null | undefined, s: Settings | null): Tarjeta | undefined {
   return id ? s?.tarjetas?.find((t) => t.id === id) : undefined
 }
@@ -162,8 +238,10 @@ function reescalar(asig: Asignacion[], monto: number): Asignacion[] {
   })
 }
 
-function fechaPago(mes: string) {
-  return { toDate: () => new Date(`${mes}-${String(DIA_PAGO).padStart(2, '0')}T12:00:00`) }
+/** Fecha del pago: el vencimiento del resumen si cae en ese mes; si no, el día fijo */
+function fechaPago(mes: string, vencimiento?: string | null) {
+  const dia = vencimiento && vencimiento.slice(0, 7) === mes ? vencimiento.slice(0, 10) : `${mes}-${String(DIA_PAGO).padStart(2, '0')}`
+  return { toDate: () => new Date(`${dia}T12:00:00`) }
 }
 
 function descripcionPago(t: Tarjeta, moneda: Currency) {
@@ -179,6 +257,7 @@ function mismoPago(a: Transaction, b: Transaction): boolean {
     && a.fecha.toDate().getDate() === b.fecha.toDate().getDate()
     && JSON.stringify(a.pagoTarjeta) === JSON.stringify(b.pagoTarjeta)
     && JSON.stringify(a.asignaciones) === JSON.stringify(b.asignaciones)
+    && a.ejecutado === b.ejecutado
 }
 
 export interface DatosPagos {
@@ -330,8 +409,10 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
         // si el resumen trae más, la diferencia pasa al mes siguiente. El total es una
         // estimación (o el saldo del resumen): se puede pagar más, y eso no se recorta.
         const recienUnida = !!manualDelMes && actual === manualDelMes && !manualDelMes.pagoTarjeta
-        const manual = recienUnida || !!actual?.pagoTarjeta?.abonoManual
-        const abono = manual ? Math.max(actual!.monto, 0) : total
+        // Con abonos cargados, el pago es su suma (aunque la lista esté vacía: no se abona nada)
+        const abonos = actual?.pagoTarjeta?.abonos
+        const manual = !!abonos || recienUnida || !!actual?.pagoTarjeta?.abonoManual
+        const abono = abonos ? totalAbonos(abonos) : manual ? Math.max(actual!.monto, 0) : total
         const pasa = r2(Math.max(total - abono, 0))
         // Lo que pasa genera intereses: con la tasa del resumen (TEM + IVA), estimados
         const temUltimo = [...misResumenes].sort((a, b) => b.periodo.localeCompare(a.periodo)).find((r) => r.detalle?.tem != null)?.detalle?.tem ?? null
@@ -349,10 +430,22 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
           total,
           abonoManual: manual && Math.abs(abono - total) > 0.005,
           ...(planificado !== undefined ? { planificado } : {}),
-          resumen: resumen ? { id: resumen.id, periodo: resumen.periodo, total: totalResumen!, tem } : null,
+          resumen: resumen
+            ? {
+                id: resumen.id, periodo: resumen.periodo, total: totalResumen!, tem,
+                vencimiento: resumen.detalle?.fechaVencimiento ?? null,
+                minimo: moneda === 'ARS' ? resumen.detalle?.pagoMinimo ?? null : null,
+              }
+            : null,
           ...(delCuadro !== undefined ? { cuotasDelResumen: ultimo!.periodo } : {}),
           ...(interesesDeEste > 0 && !resumen ? { interesesEstimados: interesesDeEste } : {}),
+          ...(abonos ? { abonos } : {}),
         }
+        // Vencimiento: el del resumen que vence este mes; sin él, el "próximo
+        // vencimiento" que informó el resumen anterior. Los meses pasados conservan su fecha.
+        const vto = resumen?.detalle?.fechaVencimiento
+          ?? misResumenes.map((r) => r.detalle?.proximoVencimiento).find((v) => v?.slice(0, 7) === mes)
+          ?? null
         const deseado: Transaction = {
           ...(actual ?? {
             userId: 'shared', tipo: 'egreso', nota: '', tags: [], ejecutado: false,
@@ -362,10 +455,11 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
           moneda,
           categoria: catPago ?? CATEGORIA_PAGO_TARJETA,
           descripcion: descripcionPago(t, moneda),
-          fecha: fechaPago(mes),
+          fecha: mes < hoy && actual?.pagoTarjeta ? actual.fecha : fechaPago(mes, vto),
           tarjetaId: null,
           pagoTarjeta,
-          asignaciones: reescalar(actual?.asignaciones ?? [], abono),
+          asignaciones: abonos ? asignacionesDeAbonos(abonos) : reescalar(actual?.asignaciones ?? [], abono),
+          ...(abonos ? { ejecutado: abonosCompletos(abonos) } : {}),
         }
         if (!actual) inserts.push(deseado)
         else if (!mismoPago(actual, deseado)) updates.push(deseado)
@@ -486,7 +580,9 @@ export async function registrarAbono(tx: Transaction, abono: number): Promise<vo
   const p = tx.pagoTarjeta
   if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
   const monto = r2(Math.max(abono, 0))
+  // Un abono único reemplaza la lista de abonos, si había
   const pagoTarjeta: PagoTarjeta = { ...p, abonoManual: Math.abs(monto - p.total) > 0.005 }
+  delete pagoTarjeta.abonos
   const asignaciones = reescalar(tx.asignaciones, monto)
   const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
   const { error } = await supabase.from('movimientos').update({

@@ -80,6 +80,18 @@ export interface Tarjeta {
  * Desglose del pago mensual de una tarjeta, en una moneda. El monto del
  * movimiento es el abono (lo que se paga); total − abono pasa al mes siguiente.
  */
+/** Un abono a una tarjeta: lo que se paga (o se planea pagar) en una fecha, desde un ingreso */
+export interface AbonoTarjeta {
+  id: string
+  /** YYYY-MM-DD */
+  fecha: string
+  monto: number
+  /** Ingreso del que sale; null = sin asignar */
+  ingresoId: string | null
+  /** true si ya se pagó; false si está planificado */
+  pagado: boolean
+}
+
 export interface PagoTarjeta {
   tarjetaId: string
   /** Mes del pago (YYYY-MM) */
@@ -96,8 +108,17 @@ export interface PagoTarjeta {
   abonoManual: boolean
   /** Lo que se había planificado a mano para este pago (antes de unirlo al automático) */
   planificado?: number
-  /** Resumen del banco que confirmó el total (el total es el saldo del resumen) */
-  resumen?: { id: string; periodo: string; total: number; tem?: number | null } | null
+  /**
+   * Resumen del banco que confirmó el total (el total es el saldo del resumen),
+   * con su vencimiento (YYYY-MM-DD) y el pago mínimo cuando el banco lo informa
+   */
+  resumen?: { id: string; periodo: string; total: number; tem?: number | null; vencimiento?: string | null; minimo?: number | null } | null
+  /**
+   * Abonos del mes, cada uno con su fecha, monto e ingreso. Si existe (aunque esté
+   * vacío), el monto del pago es la suma de los abonos y lo que falta para el total
+   * pasa al mes siguiente. Sin abonos: un solo abono implícito (el monto del movimiento).
+   */
+  abonos?: AbonoTarjeta[]
   /** Intereses estimados incluidos en saldoAnterior (por lo que pasó sin pagar el mes anterior) */
   interesesEstimados?: number
   /** Período del resumen cuyo cuadro de "cuotas a vencer" dio las cuotas (sin él: las cargadas a mano) */
