@@ -20,7 +20,7 @@ import { ocrImagen } from '@/lib/ocr'
 import { leerComprobante } from '@finanzas/core/lib/comprobantes'
 import { fetchReglas } from '@finanzas/core/lib/comercioReglas'
 import { deleteTransactionsWithUndo } from '@/lib/undo'
-import { evalExpr, isExpression } from '@finanzas/core/lib/calc'
+import { evalMonto, isExpression, montoTexto } from '@finanzas/core/lib/calc'
 import { CategoryIcon } from '@/lib/categoryIcons'
 import { haptic } from '@/lib/haptics'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
@@ -144,8 +144,8 @@ export default function TransactionModal() {
   // Al salir del campo, una cuenta válida se reemplaza por su resultado
   function resolverCuenta() {
     if (!isExpression(monto)) return
-    const r = evalExpr(monto)
-    if (r !== null) setMonto(String(r))
+    const r = evalMonto(monto)
+    if (r !== null) setMonto(montoTexto(r))
   }
   const [scanning, setScanning] = useState(false)
   const [scanPct, setScanPct] = useState(0)
@@ -159,7 +159,7 @@ export default function TransactionModal() {
     }
     if (editingTransaction) {
       setTipo(editingTransaction.tipo)
-      setMonto(String(editingTransaction.monto))
+      setMonto(montoTexto(editingTransaction.monto))
       setMoneda(editingTransaction.moneda)
       setDescripcion(editingTransaction.descripcion)
       const d = editingTransaction.fecha.toDate()
@@ -200,7 +200,7 @@ export default function TransactionModal() {
   }, [selectedSub, selectedGroup])
 
   // El monto admite operaciones ("1500+320"): se evalúa sin eval()
-  const parsedMonto  = evalExpr(monto) ?? 0
+  const parsedMonto  = evalMonto(monto) ?? 0
   const montoEsCuenta = isExpression(monto)
   const montoValido  = parsedMonto > 0
   const montoInvalid = !!monto.trim() && !montoValido
@@ -343,7 +343,7 @@ export default function TransactionModal() {
       const reglas = await fetchReglas().catch(() => new Map())
       const [g] = await leerComprobante(file, 'ticket', s, reglas, [])
       if (!g) throw new Error('sin datos')
-      setMonto(String(g.monto))
+      setMonto(montoTexto(g.monto))
       setMoneda(g.moneda)
       if (!descripcion.trim()) setDescripcion(g.comercio)
       setFecha(g.fecha)
@@ -363,7 +363,7 @@ export default function TransactionModal() {
           showToast('No se pudo leer el ticket — pruebe con más luz', 'error')
           return
         }
-        if (parsed.total !== null) setMonto(String(parsed.total))
+        if (parsed.total !== null) setMonto(montoTexto(parsed.total))
         if (parsed.comercio && !descripcion.trim()) setDescripcion(parsed.comercio)
         if (parsed.fecha) setFecha(parsed.fecha)
         showToast('Ticket leído sin IA — revise los datos')
@@ -611,6 +611,10 @@ export default function TransactionModal() {
             style={{ caretColor: accentColor, width: `${Math.max(monto.length, 1) + 0.6}ch`, maxWidth: 'calc(100% - 72px)' }}
           />
         </div>
+        {/* Monto grande: se lee con separador de miles mientras se tipea */}
+        {!montoEsCuenta && parsedMonto >= 10000 && (
+          <p className="mt-0.5 text-center text-[12px] font-semibold text-gray-400 tabular-nums">{formatAmount(parsedMonto, moneda)}</p>
+        )}
 
         {/* Acciones secundarias: la calculadora no ocupa lugar hasta que se pide */}
         <div className="mt-1.5 flex items-center justify-center gap-1">
@@ -663,10 +667,10 @@ export default function TransactionModal() {
             ))}
           </div>
           <p
-            className={`h-5 mt-1.5 text-sm font-bold tabular-nums ${montoEsCuenta && evalExpr(monto) === null ? 'text-gray-400' : ''}`}
-            style={montoEsCuenta && evalExpr(monto) !== null ? { color: accentColor } : undefined}
+            className={`h-5 mt-1.5 text-sm font-bold tabular-nums ${montoEsCuenta && evalMonto(monto) === null ? 'text-gray-400' : ''}`}
+            style={montoEsCuenta && evalMonto(monto) !== null ? { color: accentColor } : undefined}
           >
-            {montoEsCuenta ? (evalExpr(monto) === null ? '…' : `= ${formatAmount(parsedMonto, moneda)}`) : ''}
+            {montoEsCuenta ? (evalMonto(monto) === null ? '…' : `= ${formatAmount(parsedMonto, moneda)}`) : ''}
           </p>
         </Collapse>
       </div>
@@ -860,7 +864,7 @@ export default function TransactionModal() {
                           overAfter ? 'text-rose-500' : remaining < 0 ? 'text-rose-500' : 'text-emerald-600'
                         } ${hideAmounts ? 'blur-sm' : ''}`}>
                           {isSel
-                            ? `quedan ${formatAmount(projected, base)}`
+                            ? (overAfter ? `no alcanza: faltan ${formatAmount(-projected, base)}` : `quedan ${formatAmount(projected, base)}`)
                             : `disp. ${formatAmount(remaining, base)}`
                           }
                         </span>
@@ -986,7 +990,8 @@ export default function TransactionModal() {
             className="w-[140px] flex-shrink-0"
           />
         </div>
-        <SwitchRow label={tipo === 'ingreso' ? 'Recibido' : 'Pagado'} checked={ejecutado} onChange={setEjecutado} />
+        {/* Con tarjeta no se "paga" acá (se paga en el pago de la tarjeta): el switch dice si la compra ya se hizo */}
+        <SwitchRow label={tipo === 'ingreso' ? 'Recibido' : tarjetaId ? 'Ya se compró' : 'Pagado'} checked={ejecutado} onChange={setEjecutado} />
       </div>
 
       {/* ── Más opciones ── */}

@@ -61,3 +61,16 @@ export function evalExpr(input: string): number | null {
 export function isExpression(input: string): boolean {
   return /\d\s*[+\-*/×÷−]\s*[\d(]/.test(input.replace(/,/g, '.'))
 }
+
+/**
+ * Monto tipeado: como evalExpr, pero un punto seguido de tres dígitos es
+ * separador de miles ("20.000" = veinte mil; "12,5" = doce y medio).
+ */
+export function evalMonto(input: string): number | null {
+  return evalExpr(input.replace(/\.(?=\d{3}(?!\d))/g, ''))
+}
+
+/** Número para el campo de monto: coma decimal, sin puntos (evalMonto lo lee igual) */
+export function montoTexto(n: number): string {
+  return String(n).replace('.', ',')
+}

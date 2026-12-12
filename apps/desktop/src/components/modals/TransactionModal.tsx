@@ -18,7 +18,7 @@ import { addTransaction, updateTransaction } from '@finanzas/core/lib/transactio
 import { adjustAssetSaldo } from '@finanzas/core/lib/assets'
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
 import { crearSubcategoria } from '@finanzas/core/lib/consumos'
-import { evalExpr, isExpression } from '@finanzas/core/lib/calc'
+import { evalExpr, evalMonto, isExpression, montoTexto } from '@finanzas/core/lib/calc'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
@@ -76,7 +76,7 @@ function Form({
     : ''
 
   const [tipo, setTipo]             = useState<TransactionType>(editing?.tipo ?? initialType)
-  const [monto, setMonto]           = useState(editing ? String(editing.monto) : '')
+  const [monto, setMonto]           = useState(editing ? montoTexto(editing.monto) : '')
   const [moneda, setMoneda]         = useState<Currency>(editing?.moneda ?? 'ARS')
   const [group, setGroup]           = useState(initialGroup)
   const [categoria, setCategoria]   = useState(editing?.categoria ?? '')
@@ -105,7 +105,7 @@ function Form({
   const [creandoSub, setCreandoSub] = useState(false)
 
   // El monto admite operaciones ("1500+320"), evaluadas sin eval()
-  const parsed = evalExpr(monto)
+  const parsed = evalMonto(monto)
   const montoNum = parsed ?? 0
   const esCuenta = isExpression(monto)
   const montoInvalid = monto.trim() !== '' && !(montoNum > 0)
@@ -314,7 +314,7 @@ function Form({
               inputMode="decimal"
               value={monto}
               onChange={(e) => setMonto(e.target.value)}
-              onBlur={() => { if (esCuenta && parsed !== null) setMonto(String(parsed)) }}
+              onBlur={() => { if (esCuenta && parsed !== null) setMonto(montoTexto(parsed)) }}
               placeholder="0"
               aria-invalid={montoInvalid}
               className={cn(

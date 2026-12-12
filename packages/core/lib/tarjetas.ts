@@ -703,6 +703,17 @@ export async function agregarTarjeta(s: Settings, nombre: string): Promise<Tarje
   return t
 }
 
+/** Crea la tarjeta de un resumen que no corresponde a ninguna (con el nombre del emisor) */
+export async function crearTarjetaDeResumen(s: Settings, emisor: string): Promise<Tarjeta> {
+  const actuales = s.tarjetas ?? []
+  const nombre = emisor.trim()
+  if (!nombre) throw new Error('Falta el nombre')
+  if (actuales.some((t) => normalizar(t.nombre) === normalizar(nombre))) throw new Error('Ya existe una tarjeta con ese nombre')
+  const t: Tarjeta = { ...nuevaTarjeta(nombre, actuales), emisorResumen: nombre }
+  await guardarTarjetas(s, [...actuales, t])
+  return t
+}
+
 /** Renombra la tarjeta y sus compras en cuotas (que la referencian por nombre) */
 export async function renombrarTarjeta(s: Settings, id: string, nombre: string): Promise<void> {
   const actuales = s.tarjetas ?? []

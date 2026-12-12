@@ -9,8 +9,8 @@
 // concilian acá: se siguen desde Cuotas en curso.
 import { actualizarConsumo } from './consumos'
 import { updateTransaction } from './transactions'
-import { programarSyncPagos } from './tarjetas'
-import { registrarGastosReales } from './modoGasto'
+import { programarSyncPagos, resumenEsDe } from './tarjetas'
+import { esCupo, registrarGastosReales } from './modoGasto'
 import { offerUndo } from './undo'
 import { esGasto } from './resumenAnalisis'
 import { Consumo, Currency, Resumen, ResumenItem, Settings, Tarjeta, Transaction } from '../types'
@@ -31,14 +31,18 @@ const isoTx = (t: Transaction) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Todo lo real: consumos y egresos pagados (o no planificados), sin los pagos de tarjeta */
-export function gastosRegistrados(consumos: Consumo[], txs: Transaction[]): GastoRegistrado[] {
+/**
+ * Todo lo real: consumos y egresos pagados (o no planificados), sin los pagos de
+ * tarjeta. Con los ajustes, sin las líneas de categorías con cupo: son un monto
+ * planificado; lo real de esas categorías está en los consumos.
+ */
+export function gastosRegistrados(consumos: Consumo[], txs: Transaction[], s?: Settings): GastoRegistrado[] {
   return [
     ...consumos.map((c): GastoRegistrado => ({
       id: `c:${c.id}`, fecha: c.fecha, monto: c.monto, moneda: c.moneda, comercio: c.comercio,
       tarjetaId: c.tarjetaId, origen: { tipo: 'consumo', consumo: c },
     })),
-    ...txs.filter((t) => t.tipo === 'egreso' && !t.pagoTarjeta && (t.ejecutado || t.noPlanificado)).map((t): GastoRegistrado => ({
+    ...txs.filter((t) => t.tipo === 'egreso' && !t.pagoTarjeta && (t.ejecutado || t.noPlanificado) && !(s && !t.noPlanificado && esCupo(t.categoria, s))).map((t): GastoRegistrado => ({
       id: `m:${t.id}`, fecha: isoTx(t), monto: t.monto, moneda: t.moneda, comercio: t.descripcion,
       tarjetaId: t.tarjetaId ?? null, origen: { tipo: 'movimiento', tx: t },
     })),
@@ -69,15 +73,30 @@ export interface ResultadoConciliacion {
 
 const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
 
-/** Tarjeta de la app que corresponde al emisor del resumen ("Visa BBVA") */
+const REDES = ['visa', 'master', 'amex', 'american', 'cabal', 'naranja', 'diners']
+const redDe = (palabras: string[]) => REDES.find((red) => palabras.some((w) => w.startsWith(red)))
+
+/**
+ * Tarjeta de la app que corresponde al emisor del resumen ("Visa BBVA"). Si la
+ * red no coincide (un resumen Mastercard y una tarjeta Visa del mismo banco),
+ * no es esa: sin coincidencia no se elige ninguna, para no mezclar tarjetas.
+ */
 export function tarjetaDelResumen(r: Resumen, tarjetas: Tarjeta[]): Tarjeta | undefined {
-  const e = new Set(norm(r.emisor).split(/\s+/).filter((w) => w.length >= 3))
+  const exacta = tarjetas.find((t) => resumenEsDe(r.emisor, t))
+  if (exacta) return exacta
+  const pe = norm(r.emisor).split(/\s+/).filter((w) => w.length >= 3)
+  const e = new Set(pe)
+  const redE = redDe(pe)
   let mejor: { t: Tarjeta; n: number } | undefined
   for (const t of tarjetas) {
-    const n = norm(t.nombre).split(/\s+/).filter((w) => e.has(w)).length
+    if (t.emisorResumen?.trim()) continue
+    const pt = norm(t.nombre).split(/\s+/).filter((w) => w.length >= 3)
+    const redT = redDe(pt)
+    if (redE && redT && redE !== redT) continue
+    const n = pt.filter((w) => e.has(w)).length
     if (n > 0 && (!mejor || n > mejor.n)) mejor = { t, n }
   }
-  return mejor?.t ?? (tarjetas.length === 1 ? tarjetas[0] : undefined)
+  return mejor?.t
 }
 
 /** Período que cubre el resumen: desde el primer consumo (sin cuotas) hasta el cierre */

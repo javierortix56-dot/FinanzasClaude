@@ -113,7 +113,14 @@ export default function HistoricoTab() {
   const diasTranscurridos = esMesActual
     ? new Date().getDate()
     : new Date(...(currentMonth.split('-').map(Number) as [number, number]), 0).getDate()
-  const promDiario = diasTranscurridos > 0 ? expMes / diasTranscurridos : 0
+  // Gasto por día: solo lo ya gastado (pagado hasta hoy), no lo planificado para el resto del mes
+  const finHoy = new Date(); finHoy.setHours(23, 59, 59, 999)
+  const expReal = esMesActual
+    ? transactions
+        .filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t) && t.ejecutado && t.fecha.toDate() <= finHoy)
+        .reduce((acc, t) => acc + txToBase(t, base, s), 0)
+    : expMes
+  const promDiario = diasTranscurridos > 0 ? expReal / diasTranscurridos : 0
 
   // Gasto por grupo de categoría (mes visible) para "top categoría"
   const gruposMes = new Map<string, number>()
