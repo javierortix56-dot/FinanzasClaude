@@ -13,7 +13,7 @@ import { formatAmount, getCatFromSettings, monthLabel, shiftMonth, toLocalDateSt
 import { mesPagoDeConsumo, tarjetaDeCategoriaPago } from '@finanzas/core/lib/tarjetas'
 import { addCompraCuotas, deleteCompraCuotas } from '@finanzas/core/lib/cuotas'
 import { offerUndo } from '@/lib/undo'
-import { evalExpr } from '@finanzas/core/lib/calc'
+import { evalMonto } from '@finanzas/core/lib/calc'
 import { Consumo, Currency, MedioPago, Settings, Transaction } from '@finanzas/core/types'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
 import CategoriaSelect from '@/components/consumos/CategoriaSelect'
@@ -100,7 +100,7 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
   }
 
   // "20.000" = veinte mil (punto de miles); la coma es el decimal; se admiten cuentas ("12.500+7.500")
-  const valor = evalExpr(monto.replace(/\.(?=\d{3}(?!\d))/g, '')) ?? 0
+  const valor = evalMonto(monto) ?? 0
   // Con tarjeta: a qué pago va y, si es en cuotas, cuánto es cada una
   const tarjetaSel = medio.startsWith('t:') ? tarjetas.find((t) => t.id === medio.slice(2)) : undefined
   const mesPago = tarjetaSel ? mesPagoDeConsumo(fecha, tarjetaSel) : null
@@ -189,6 +189,9 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
               {(['ARS', 'USD', 'COP'] as Currency[]).map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </div>
+          {valor > 0 && monto.trim() !== String(valor) && (
+            <p className="mt-1 text-[11px] font-semibold text-gray-400 tabular-nums">= {formatAmount(valor, moneda)}</p>
+          )}
         </div>
         <div>
           <FieldLabel>Categoría</FieldLabel>

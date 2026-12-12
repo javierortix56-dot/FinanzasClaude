@@ -11,7 +11,7 @@ import { useTransactionStore } from '../store/useTransactionStore'
 import { categoriaPorDefecto } from './comprobantes'
 import { subscribeToConsumos } from './consumos'
 import { shiftMonth } from './constants'
-import { programarSyncPagos } from './tarjetas'
+import { crearTarjetaDeResumen, programarSyncPagos } from './tarjetas'
 import { borrarResumen, categoriasDeGasto, existeResumen, extraerResumen, fetchResumenes, guardarResumen } from './resumenes'
 import {
   Reglas, agruparComercios, aplicarReglas, editarGrupo, fetchReglas, guardarReglas, recategorizarComercio, reglasDe,
@@ -128,8 +128,8 @@ export function useResumenes(s: Settings, base: Currency, creadoPor: string) {
     return () => { cancel = true }
   }, [mesDesde, storeTxs, versionMovs])
   const registrados = useMemo<GastoRegistrado[] | null>(
-    () => (consumos && movs ? gastosRegistrados(consumos, movs) : null),
-    [consumos, movs],
+    () => (consumos && movs ? gastosRegistrados(consumos, movs, s) : null),
+    [consumos, movs, s],
   )
   const conciliaciones = useMemo<ConciliacionResumen[]>(
     () => tarjetasDelPeriodo.map(({ resumen, tarjeta }) => ({
@@ -150,6 +150,9 @@ export function useResumenes(s: Settings, base: Currency, creadoPor: string) {
     conciliarAccion(() => registrarDesdeResumen(items, tarjeta, categoriaPorDefecto(s), creadoPor, s), 'Gastos registrados')
   const pasarConsumos = (cs: GastoRegistrado[], tarjeta: Tarjeta) =>
     conciliarAccion(() => pasarATarjeta(cs, tarjeta), `Pasados a ${tarjeta.nombre}`)
+  /** Resumen de una tarjeta que no está en la app: la crea con el nombre del emisor */
+  const crearTarjeta = (emisor: string) =>
+    conciliarAccion(async () => { const t = await crearTarjetaDeResumen(s, emisor); elegirTarjeta(emisor, t.id) }, `Tarjeta ${emisor.trim()} creada`)
 
   const itemsPeriodo = useMemo(() => analisis?.resumenes.flatMap((r) => r.items) ?? [], [analisis])
 
@@ -228,6 +231,7 @@ export function useResumenes(s: Settings, base: Currency, creadoPor: string) {
     extras,
     conciliaciones,
     elegirTarjeta,
+    crearTarjeta,
     agregarFaltantes,
     pasarConsumos,
     subida,

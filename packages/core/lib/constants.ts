@@ -147,6 +147,11 @@ export function toLocalDateString(d: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Porcentaje con coma decimal (es-AR): 6,59% */
+export function formatPct(n: number, decimales = 1): string {
+  return `${n.toLocaleString('es-AR', { maximumFractionDigits: decimales })}%`
+}
+
 export function monthLabel(month: string): string {
   const [year, mon] = month.split('-').map(Number)
   const d = new Date(year, mon - 1, 1)
