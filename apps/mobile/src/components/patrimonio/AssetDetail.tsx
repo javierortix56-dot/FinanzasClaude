@@ -11,6 +11,7 @@ import { Money } from '@/components/ui/AnimatedNumber'
 import ProgressBar from '@/components/ui/ProgressBar'
 import Sparkline from '@/components/ui/Sparkline'
 import { TIPO_ICONS } from './AssetCard'
+import { useBackClose } from '@/lib/backClose'
 
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const corto = (m: string) => `${MES[parseInt(m.split('-')[1], 10) - 1]} ${m.slice(2, 4)}`
@@ -28,6 +29,7 @@ export default function AssetDetail({ asset, settings, onClose, onEdit, onSnapsh
   onSnapshot: (a: Asset) => void
 }) {
   const hideAmounts = useSettingsStore((st) => st.hideAmounts)
+  useBackClose(!!asset, onClose)
   const blur = hideAmounts ? 'blur-[5px] select-none' : ''
 
   return (

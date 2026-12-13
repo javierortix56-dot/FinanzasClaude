@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { AnimatePresence, motion, useDragControls, type PanInfo } from 'motion/react'
 import { X } from 'lucide-react'
 import { springSoft } from './motion'
+import { useBackClose } from '@/lib/backClose'
 
 interface Props {
   open: boolean
@@ -32,6 +33,7 @@ export default function Sheet({
   bodyClassName = 'px-5 pb-6 space-y-4', zIndex = 50,
 }: Props) {
   const controls = useDragControls()
+  useBackClose(open, onClose)
 
   function handleDragEnd(_: unknown, info: PanInfo) {
     if (info.offset.y > 110 || info.velocity.y > 600) onClose()
