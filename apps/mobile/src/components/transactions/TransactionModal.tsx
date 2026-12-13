@@ -384,80 +384,69 @@ export default function TransactionModal() {
 
   async function handleSave() {
     if (!canSave) return
-    setSaving(true)
     setSaveError(null)
-    try {
-      const conTarjeta = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaId : null
-      const asignaciones: Asignacion[] = tipo === 'egreso' && payTab === 'ingreso'
-        ? asigs.map((a) => ({ ingresoId: a.ingresoId, monto: num(a.monto) }))
-        : []
-      const data: Omit<Transaction, 'id'> = {
-        userId: SHARED_USER_ID, tipo, monto: parsedMonto, moneda, categoria,
-        descripcion: descripcion.trim(),
-        nota: editingTransaction?.nota ?? '', tags: editingTransaction?.tags ?? [],
-        fecha: { toDate: () => new Date(fecha + 'T12:00:00') },
-        ejecutado,
-        asignaciones,
-        creadoPor: creadoPor || SHARED_USER_ID,
-        recurrente,
-        tarjetaId: conTarjeta,
-      }
-
+    const editando = editingTransaction
+    const conTarjeta = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaId : null
+    const asignaciones: Asignacion[] = tipo === 'egreso' && payTab === 'ingreso'
+      ? asigs.map((a) => ({ ingresoId: a.ingresoId, monto: num(a.monto) }))
+      : []
+    const data: Omit<Transaction, 'id'> = {
+      userId: SHARED_USER_ID, tipo, monto: parsedMonto, moneda, categoria,
+      descripcion: descripcion.trim(),
+      nota: editando?.nota ?? '', tags: editando?.tags ?? [],
+      fecha: { toDate: () => new Date(fecha + 'T12:00:00') },
+      ejecutado,
+      asignaciones,
+      creadoPor: creadoPor || SHARED_USER_ID,
+      recurrente,
+      tarjetaId: conTarjeta,
       // Use the explicitly selected cuenta de ahorro
-      data.ahorroAssetId = ahorroAssetId || null
+      ahorroAssetId: ahorroAssetId || null,
+    }
+    const montoNuevo = parsedMonto
+    const txMonth = fecha.slice(0, 7)
+    const newAssetId = ahorroAssetId
 
-      if (editingTransaction?.id) {
-        await updateTransaction(editingTransaction.id, data)
-        haptic('success')
-        showToast('Movimiento actualizado')
-      } else {
-        await addTransaction(data)
-        haptic('success')
-        showToast('Movimiento guardado')
-      }
+    // El movimiento se ve al instante en las listas y la hoja se cierra sin
+    // esperar al servidor. Si falla, se deshace solo y el aviso permite
+    // reabrir la hoja con lo que se había cargado.
+    const guardar = editando?.id ? updateTransaction(editando.id, data) : addTransaction(data)
+    haptic('success')
+    showToast(editando?.id ? 'Movimiento actualizado' : 'Movimiento guardado')
+    closeTransactionModal()
 
-      // Sync asset saldo (non-blocking, fetches asset from DB directly)
-      try {
-        const txMonth = fecha.slice(0, 7)
-        const oldAssetId = editingTransaction?.ahorroAssetId ?? ''
-        const newAssetId = ahorroAssetId
-        if (editingTransaction?.id) {
-          if (oldAssetId && oldAssetId !== newAssetId) {
-            // Asset changed — reverse the old one
-            const oldMonth = editingTransaction.fecha.toDate().toISOString().slice(0, 7)
-            await adjustAssetSaldo(oldAssetId, -editingTransaction.monto, oldMonth)
-          }
-          if (newAssetId) {
-            const delta = oldAssetId === newAssetId
-              ? parsedMonto - editingTransaction.monto   // same asset: only the diff
-              : parsedMonto                              // new asset: full amount
-            if (delta !== 0) await adjustAssetSaldo(newAssetId, delta, txMonth)
-          }
-        } else if (newAssetId) {
-          await adjustAssetSaldo(newAssetId, parsedMonto, txMonth)
-        }
-      } catch (syncErr) {
-        console.error('[handleSave] asset sync error:', syncErr)
-      }
-
-      closeTransactionModal()
+    try {
+      await guardar
     } catch (err) {
       console.error('[handleSave] error:', err)
-      let msg = 'Error desconocido'
-      if (err instanceof Error) {
-        msg = err.message
-      } else if (err && typeof err === 'object') {
-        const e = err as Record<string, unknown>
-        const parts: string[] = []
-        if (e.message) parts.push(String(e.message))
-        if (e.details) parts.push(String(e.details))
-        if (e.hint)    parts.push(`Hint: ${e.hint}`)
-        if (e.code)    parts.push(`Code: ${e.code}`)
-        msg = parts.length > 0 ? parts.join(' — ') : JSON.stringify(err)
+      const borrador = (editando?.id ? { ...editando, ...data } : { ...data }) as Transaction
+      showToast('No se pudo guardar el movimiento', 'error', {
+        label: 'Revisar',
+        onClick: () => openEditModal(borrador),
+      })
+      return
+    }
+
+    // Sync asset saldo, solo con el movimiento ya confirmado
+    try {
+      const oldAssetId = editando?.ahorroAssetId ?? ''
+      if (editando?.id) {
+        if (oldAssetId && oldAssetId !== newAssetId) {
+          // Asset changed — reverse the old one
+          const oldMonth = editando.fecha.toDate().toISOString().slice(0, 7)
+          await adjustAssetSaldo(oldAssetId, -editando.monto, oldMonth)
+        }
+        if (newAssetId) {
+          const delta = oldAssetId === newAssetId
+            ? montoNuevo - editando.monto   // same asset: only the diff
+            : montoNuevo                    // new asset: full amount
+          if (delta !== 0) await adjustAssetSaldo(newAssetId, delta, txMonth)
+        }
+      } else if (newAssetId) {
+        await adjustAssetSaldo(newAssetId, montoNuevo, txMonth)
       }
-      setSaveError(msg)
-    } finally {
-      setSaving(false)
+    } catch (syncErr) {
+      console.error('[handleSave] asset sync error:', syncErr)
     }
   }
 

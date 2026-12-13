@@ -63,12 +63,23 @@ export function subscribeToCuotas(callback: (compras: CompraCuotas[]) => void): 
 
   fetchAndNotify()
 
+  // Varios cambios seguidos (p. ej. al cargar un resumen) → una sola recarga
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const recargarPronto = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { timer = null; fetchAndNotify() }, 250)
+  }
+
   const channel = supabase
     .channel(`compras-cuotas-${crypto.randomUUID()}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'compras_cuotas' }, fetchAndNotify)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'compras_cuotas' }, recargarPronto)
     .subscribe()
 
-  return () => { active = false; supabase.removeChannel(channel) }
+  return () => {
+    active = false
+    if (timer) clearTimeout(timer)
+    supabase.removeChannel(channel)
+  }
 }
 
 export async function addCompraCuotas(data: Omit<CompraCuotas, 'id'>): Promise<string> {
