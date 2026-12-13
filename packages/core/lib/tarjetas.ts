@@ -339,6 +339,8 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
     shiftMonth(maxMes(hoy, mesVisto), 1),
     ...consumos.map((c) => mesPagoDeConsumo(dayOf(c), tarjetaDe(c.tarjetaId, s))),
     ...pagos.map((p) => p.pagoTarjeta!.mes),
+    // Compras reales con tarjeta: una compra después del cierre se paga dos meses después
+    ...reales.map((c) => mesPagoDeConsumo(c.fecha.slice(0, 10), tarjetaDe(c.tarjeta_id, s))),
   )
 
   const clave = (tarjetaId: string, mes: string, moneda: string) => `${tarjetaId}|${mes}|${moneda}`
