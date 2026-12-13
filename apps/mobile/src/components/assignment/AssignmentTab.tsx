@@ -13,7 +13,7 @@ import { deleteTransactionsWithUndo, updateAsignacionesWithUndo, offerUndo } fro
 import { haptic } from '@/lib/haptics'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { SHARED_USERS, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
-import { esConsumoTarjeta, necesitaRespaldo, tarjetaDe } from '@finanzas/core/lib/tarjetas'
+import { asignarFilasDeAbono, dividirPorAbonos, esConsumoTarjeta, movimientoDeFila, necesitaRespaldo, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { planAutoAssign } from '@finanzas/core/lib/autoAssign'
 import { Transaction, Currency } from '@finanzas/core/types'
 import AssignmentGroup, { GroupItem } from './AssignmentGroup'
@@ -42,12 +42,44 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     ),
     [transactions]
   )
-  const egresos = useMemo(
+  // Movimientos reales (para auto-asignar y desasignar todo)
+  const egresosReales = useMemo(
     () => transactions.filter((t) => t.tipo === 'egreso').sort(
       (a, b) => a.fecha.toDate().getTime() - b.fecha.toDate().getTime()
     ),
     [transactions]
   )
+  // Lo que se muestra: un pago de tarjeta con varios abonos va como una fila por abono,
+  // así el abono pendiente sin ingreso aparece en "Sin asignar"
+  const egresos = useMemo(
+    () => dividirPorAbonos(egresosReales).sort((a, b) => a.fecha.toDate().getTime() - b.fecha.toDate().getTime()),
+    [egresosReales]
+  )
+
+  /**
+   * Cambia asignaciones con deshacer: las filas de abono cambian el ingreso de
+   * su abono; el resto, las asignaciones del movimiento.
+   */
+  async function cambiarAsignaciones(
+    changes: { tx: Transaction; asignaciones: { ingresoId: string; monto: number }[]; tarjetaId?: string | null }[],
+    message: string,
+  ) {
+    const deAbono = changes.filter((c) => c.tx.abonoDe)
+    const normales = changes.filter((c) => !c.tx.abonoDe)
+    if (deAbono.length === 0) { await updateAsignacionesWithUndo(normales, message); return }
+    const deshacerAbonos = await asignarFilasDeAbono(
+      deAbono.map((c) => ({ fila: c.tx, ingresoId: c.asignaciones[0]?.ingresoId ?? null })),
+      transactions,
+    )
+    const prev = normales.map(({ tx }) => ({ id: tx.id!, asignaciones: tx.asignaciones, tarjetaId: tx.tarjetaId ?? null }))
+    await Promise.allSettled(normales.map(({ tx, asignaciones, tarjetaId }) =>
+      updateTransaction(tx.id!, { asignaciones, ...(tarjetaId !== undefined ? { tarjetaId } : {}) })))
+    haptic('success')
+    offerUndo(message, async () => {
+      await deshacerAbonos()
+      await Promise.allSettled(prev.map(({ id, asignaciones, tarjetaId }) => updateTransaction(id, { asignaciones, tarjetaId })))
+    })
+  }
 
   // Un egreso dividido aparece bajo CADA ingreso al que está asignado, con su
   // monto parcial. Asignaciones huérfanas (ingreso borrado) caen en "Sin asignar".
@@ -84,7 +116,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
   // Auto-asignar: el plan (por fecha: último ingreso cobrado hasta el día del
   // egreso; divide si no alcanza) vive en core y lo comparten mobile y desktop.
   async function autoAssign() {
-    const plan = planAutoAssign(ingresos, egresos, base, s)
+    const plan = planAutoAssign(ingresos, egresosReales, base, s)
     if (plan.length === 0) return
     setAutoLoading(true)
     const previas = plan.map(({ exp }) => ({ id: exp.id!, asignaciones: exp.asignaciones }))
@@ -105,7 +137,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
   async function desassignAll() {
     setUnassignLoading(true)
     try {
-      const assigned = egresos.filter((e) => e.asignaciones.length > 0)
+      const assigned = egresosReales.filter((e) => e.asignaciones.length > 0)
       await updateAsignacionesWithUndo(
         assigned.map((tx) => ({ tx, asignaciones: [] })),
         `${assigned.length} egreso${assigned.length !== 1 ? 's' : ''} desasignado${assigned.length !== 1 ? 's' : ''}`,
@@ -127,7 +159,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     }
     // Quita solo el vínculo con ESTE ingreso; si el egreso estaba dividido,
     // conserva la parte asignada al otro ingreso.
-    await updateAsignacionesWithUndo(
+    await cambiarAsignaciones(
       group.items.map(({ exp }) => ({ tx: exp, asignaciones: exp.asignaciones.filter((a) => a.ingresoId !== incomeId) })),
       'Grupo desasignado',
     )
@@ -139,8 +171,8 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     // Un pago de tarjeta no puede pagarse con otra tarjeta
     const elegidos = egresos.filter((e) => selectedIds.has(e.id!) && !(tarjetaId && e.pagoTarjeta))
     if (elegidos.length) {
-      await updateAsignacionesWithUndo(
-        elegidos.map((tx) => ({ tx, asignaciones: tarjetaId ? [] : [{ ingresoId: destino, monto: tx.monto }], tarjetaId })),
+      await cambiarAsignaciones(
+        elegidos.map((tx) => ({ tx, asignaciones: tarjetaId ? [] : [{ ingresoId: destino, monto: tx.monto }], tarjetaId: tx.abonoDe ? undefined : tarjetaId })),
         `${elegidos.length} egreso${elegidos.length !== 1 ? 's' : ''} reasignado${elegidos.length !== 1 ? 's' : ''}`,
       )
     }
@@ -151,7 +183,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
   async function deleteSelected() {
     setDeleteLoading(true)
     try {
-      await deleteTransactionsWithUndo(egresos.filter((e) => selectedIds.has(e.id!)))
+      await deleteTransactionsWithUndo(egresos.filter((e) => selectedIds.has(e.id!)).map((e) => movimientoDeFila(e, transactions)))
       setSelectedIds(new Set())
     } finally {
       setDeleteLoading(false)
@@ -294,7 +326,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
                   items={group.items}
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelect}
-                  onEdit={openEditModal}
+                  onEdit={(t) => openEditModal(movimientoDeFila(t, transactions))}
                   onDesassign={() => desassignGroup(key)}
                   isExpanded={expandedGroups.has(key)}
                   onToggleExpand={() => toggleGroup(key)}

@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useMemo, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
 import { Check, TrendingUp, TrendingDown, Trash2 } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
@@ -16,7 +16,7 @@ import { esCupo } from '@finanzas/core/lib/modoGasto'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { Money } from '@/components/ui/AnimatedNumber'
 import { springPop, stagger, pulse } from '@/components/ui/motion'
-import { cuentaEnCaja, esConsumoTarjeta, tarjetaDe } from '@finanzas/core/lib/tarjetas'
+import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { deleteTransactionsWithUndo } from '@/lib/undo'
 import { haptic } from '@/lib/haptics'
 import { CategoryIcon } from '@/lib/categoryIcons'
@@ -123,7 +123,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
 
       <div className="flex items-center justify-between gap-1 min-w-0">
         <p className={`text-xs font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0 ${tx.ejecutado ? 'line-through' : ''}`}>
-          {tx.descripcion || cat?.nombre || '-'}
+          {tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}
         </p>
         <button
           type="button"
@@ -254,8 +254,9 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
     () => filtered.filter((t) => t.tipo === 'ingreso').sort((a, b) => a.fecha.toDate().getTime() - b.fecha.toDate().getTime()),
     [filtered],
   )
+  // Un pago de tarjeta con varios abonos se lista como una fila por abono
   const egresos = useMemo(
-    () => filtered.filter((t) => t.tipo === 'egreso').sort((a, b) => a.fecha.toDate().getTime() - b.fecha.toDate().getTime()),
+    () => dividirPorAbonos(filtered.filter((t) => t.tipo === 'egreso')).sort((a, b) => a.fecha.toDate().getTime() - b.fecha.toDate().getTime()),
     [filtered],
   )
 
@@ -274,7 +275,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
   const linkedLabels = useMemo(() => {
     const byId = new Map(transactions.map((t) => [t.id, t]))
     const labels = new Map<string, string>()
-    for (const t of transactions) {
+    for (const t of [...transactions, ...egresos.filter((e) => e.abonoDe)]) {
       const tarjeta = esConsumoTarjeta(t) ? tarjetaDe(t.tarjetaId, settings) : undefined
       if (tarjeta) { labels.set(t.id!, `${tarjeta.nombre} · mes próximo`); continue }
       if (t.tipo !== 'egreso' || t.asignaciones.length === 0) continue
@@ -288,7 +289,10 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
       labels.set(t.id!, label)
     }
     return labels
-  }, [transactions, settings])
+  }, [transactions, egresos, settings])
+
+  // La fila de un abono abre su pago
+  const editar = useCallback((t: Transaction) => openEditModal(movimientoDeFila(t, transactions)), [openEditModal, transactions])
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -329,7 +333,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
             : (
               <AnimatePresence initial={true}>
                 {egresos.map((tx, i) => (
-                  <TxRow key={tx.id} index={i} tx={tx} hideAmounts={hideAmounts} settings={settings} monedaBase={base} linkedLabel={linkedLabels.get(tx.id!) ?? null} onEdit={openEditModal} />
+                  <TxRow key={tx.id} index={i} tx={tx} hideAmounts={hideAmounts} settings={settings} monedaBase={base} linkedLabel={linkedLabels.get(tx.id!) ?? null} onEdit={editar} />
                 ))}
               </AnimatePresence>
             )

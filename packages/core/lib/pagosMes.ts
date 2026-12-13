@@ -36,12 +36,15 @@ export function esPagoDelMes(t: Transaction, s: Settings): boolean {
 /** Pago del mes que todavía falta pagar (del todo o en parte) */
 export function pagoPendiente(t: Transaction, s: Settings): boolean {
   if (!esPagoDelMes(t, s)) return false
+  // Fila de un abono: pendiente si ese abono no se pagó
+  if (t.abonoDe) return !t.ejecutado && t.monto > 0
   if (t.pagoTarjeta) return estadoPagoTarjeta(t).estado !== 'pagado'
   return !t.ejecutado && t.monto > 0
 }
 
 /** Lo que falta pagar de un pago del mes, en su moneda */
 export function montoPendiente(t: Transaction): number {
+  if (t.abonoDe) return t.ejecutado ? 0 : t.monto
   if (t.pagoTarjeta) {
     const { pagado, total } = estadoPagoTarjeta(t)
     return Math.max(total - pagado, 0)

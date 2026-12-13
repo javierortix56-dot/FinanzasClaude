@@ -60,6 +60,11 @@ export interface Transaction {
   montoPlanificado?: number | null
   /** Gasto real que no estaba planificado (se registró al pagarlo) */
   noPlanificado?: boolean
+  /**
+   * Solo en pantalla: fila de UN abono de un pago de tarjeta con varios abonos
+   * (ver dividirPorAbonos en lib/tarjetas.ts). No se guarda; id es `${pagoId}~${abonoId}`.
+   */
+  abonoDe?: { pagoId: string; abonoId: string; n: number; de: number }
 }
 
 /** Tarjeta de crédito (se configura en Ajustes) */
