@@ -22,9 +22,15 @@ function escuchar() {
   window.addEventListener('popstate', () => {
     if (ignorar > 0) { ignorar--; return }
     const arriba = pila.pop()
-    if (!arriba) return
-    arriba.quitada = true
-    arriba.cerrar()
+    if (arriba) {
+      arriba.quitada = true
+      arriba.cerrar()
+      return
+    }
+    // Se llegó a la entrada de una hoja que ya no existe: quedó abierta al
+    // cambiar de pantalla con la barra. Se salta, para que "atrás" no pida un
+    // toque de más sin cambio visible.
+    if (window.history.state?.__hoja) window.history.back()
   })
 }
 

@@ -19,7 +19,8 @@ import { parseTicket } from '@finanzas/core/lib/ticket'
 import { ocrImagen } from '@/lib/ocr'
 import { leerComprobante } from '@finanzas/core/lib/comprobantes'
 import { fetchReglas } from '@finanzas/core/lib/comercioReglas'
-import { deleteTransactionsWithUndo } from '@/lib/undo'
+import { deleteTransactionsWithUndo, offerUndo } from '@/lib/undo'
+import { addCompraCuotas, deleteCompraCuotas } from '@finanzas/core/lib/cuotas'
 import { evalMonto, isExpression, montoTexto } from '@finanzas/core/lib/calc'
 import { CategoryIcon } from '@/lib/categoryIcons'
 import { haptic } from '@/lib/haptics'
@@ -109,6 +110,9 @@ export default function TransactionModal() {
   // Tarjeta con la que se paga (excluye asignar a ingresos)
   const [tarjetaId, setTarjetaId] = useState('')
   const [payTab, setPayTab] = useState<PayTab>('ingreso')
+  // Cuotas (solo al cargar un egreso nuevo con tarjeta): '1', '3', '6', '12' u 'otra'
+  const [cuotas, setCuotas] = useState('1')
+  const [cuotasOtra, setCuotasOtra] = useState('')
   const [calcOpen, setCalcOpen] = useState(false)
   const [masOpen, setMasOpen] = useState(false)
   const [recurrente, setRecurrente] = useState(false)
@@ -188,6 +192,7 @@ export default function TransactionModal() {
       setCreadoPor(SHARED_USERS[0].id); setEjecutado(false); setAsigs([]); setTarjetaId(''); setRecurrente(false); setAhorroAssetId('')
       setPayTab('ingreso'); setCalcOpen(false); setMasOpen(false)
     }
+    setCuotas('1'); setCuotasOtra('')
   }, [isTransactionModalOpen, editingTransaction, settings])
 
   // Auto-fill cuenta de ahorro from ahorroLinks config when category changes (new transactions only)
@@ -329,7 +334,17 @@ export default function TransactionModal() {
   }
 
   // Todo movimiento lleva categoría
-  const canSave = montoValido && !!categoria && (tipo === 'ingreso' || payTab !== 'ingreso' || asigOk)
+  // En cuotas: solo un egreso nuevo con tarjeta. Queda como compra en cuotas y
+  // cada cuota se suma al pago de la tarjeta de su mes.
+  const tarjetaSel = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaDe(tarjetaId, s) : undefined
+  const puedeCuotas = !!tarjetaSel && !editingTransaction?.id
+  const nCuotas = !puedeCuotas ? 1 : cuotas === 'otra' ? parseInt(cuotasOtra, 10) || 0 : Number(cuotas)
+  const enCuotas = puedeCuotas && nCuotas > 1
+  const cuotasOk = !puedeCuotas || (nCuotas >= 1 && nCuotas <= 60)
+  const montoCuota = enCuotas ? Math.round((parsedMonto / nCuotas) * 100) / 100 : parsedMonto
+  const mesPrimeraCuota = tarjetaSel ? mesPagoDeConsumo(fecha, tarjetaSel) : ''
+
+  const canSave = montoValido && !!categoria && cuotasOk && (tipo === 'ingreso' || payTab !== 'ingreso' || asigOk)
 
   // ── Escanear ticket: con IA (comercio, total, fecha, categoría y tarjeta);
   // si la IA no responde, lectura en el dispositivo (solo total, fecha y comercio)
@@ -403,6 +418,27 @@ export default function TransactionModal() {
       // Use the explicitly selected cuenta de ahorro
       ahorroAssetId: ahorroAssetId || null,
     }
+    // Compra en cuotas: no es un movimiento del mes sino cuotas en los pagos de la tarjeta
+    if (enCuotas && tarjetaSel && mesPrimeraCuota) {
+      const nombre = descripcion.trim() || (getCatFromSettings(categoria, s)?.nombre ?? 'Compra en cuotas')
+      haptic('success')
+      closeTransactionModal()
+      try {
+        const id = await addCompraCuotas({
+          descripcion: nombre, tarjeta: tarjetaSel.nombre, moneda, montoCuota, totalCuotas: nCuotas,
+          primerMes: mesPrimeraCuota, creadoPor: creadoPor || SHARED_USER_ID,
+        })
+        offerUndo(`${nombre} en ${nCuotas} cuotas`, () => deleteCompraCuotas(id))
+      } catch (err) {
+        console.error('[handleSave] cuotas:', err)
+        showToast('No se pudo guardar la compra en cuotas', 'error', {
+          label: 'Revisar',
+          onClick: () => openEditModal({ id: '', ...data } as Transaction),
+        })
+      }
+      return
+    }
+
     const montoNuevo = parsedMonto
     const txMonth = fecha.slice(0, 7)
     const newAssetId = ahorroAssetId
@@ -947,9 +983,34 @@ export default function TransactionModal() {
                 </p>
               )}
             </div>
+            {payTab === 'tarjeta' && tarjetaId && puedeCuotas && (
+              <div className="px-3.5 pt-2.5 border-t border-hairline">
+                <p className="text-[11px] font-semibold text-gray-500 mb-1.5">Cuotas</p>
+                <div className="flex gap-1.5">
+                  {['1', '3', '6', '12', 'otra'].map((o) => (
+                    <button key={o} type="button" onClick={() => { haptic('light'); setCuotas(o) }}
+                      className={`h-9 flex-1 rounded-xl text-[12.5px] font-semibold ${cuotas === o ? 'bg-primary text-white' : 'bg-gray-500/[0.08] text-gray-700'}`}>
+                      {o === 'otra' ? 'Otra' : o === '1' ? '1 pago' : o}
+                    </button>
+                  ))}
+                </div>
+                {cuotas === 'otra' && (
+                  <input inputMode="numeric" value={cuotasOtra} onChange={(e) => setCuotasOtra(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Cantidad de cuotas (2 a 60)" aria-label="Cantidad de cuotas" className={`${fieldClass} mt-1.5`} />
+                )}
+              </div>
+            )}
             {payTab === 'tarjeta' && tarjetaId && (
-              <p className="px-3.5 py-2.5 text-[11.5px] text-gray-500 bg-gray-500/[0.05] border-t border-hairline">
-                Se suma al pago de <b className="text-gray-700">{monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(tarjetaId, s)))}</b>; no descuenta de los ingresos de este mes.
+              <p className="px-3.5 py-2.5 text-[11.5px] text-gray-500 bg-gray-500/[0.05] border-t border-hairline mt-2.5">
+                {enCuotas ? (
+                  <>
+                    {nCuotas} cuotas de <b className="text-gray-700">{formatAmount(montoCuota, moneda)}</b>, de {monthLabel(mesPrimeraCuota)} a {monthLabel(shiftMonth(mesPrimeraCuota, nCuotas - 1))}. Cada una se suma al pago de su mes y queda en Compras en cuotas.
+                  </>
+                ) : (
+                  <>
+                    Se suma al pago de <b className="text-gray-700">{monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(tarjetaId, s)))}</b>; no descuenta de los ingresos de este mes.
+                  </>
+                )}
               </p>
             )}
           </div>

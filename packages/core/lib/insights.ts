@@ -58,6 +58,29 @@ function porGrupo(txs: Transaction[], base: Currency, s: Settings) {
   return map
 }
 
+/** Dentro de un grupo: las subcategorías que más explican el cambio (mismo signo) */
+function quienesExplican(grupo: string, cur: Transaction[], prev: Transaction[], base: Currency, s: Settings, subio: boolean) {
+  const porCat = (txs: Transaction[]) => {
+    const m = new Map<string, number>()
+    for (const t of aCategorias(txs.filter((t) => !t.pagoTarjeta))) {
+      if (t.tipo !== 'egreso') continue
+      if ((getParentGroup(t.categoria, s.categoriasGasto)?.id ?? t.categoria) !== grupo) continue
+      m.set(t.categoria, (m.get(t.categoria) ?? 0) + txToBase(t, base, s))
+    }
+    return m
+  }
+  const c = porCat(cur)
+  const p = porCat(prev)
+  const total = Math.abs([...new Set([...c.keys(), ...p.keys()])].reduce((acc, id) => acc + (c.get(id) ?? 0) - (p.get(id) ?? 0), 0))
+  return [...new Set([...c.keys(), ...p.keys()])]
+    .map((id) => ({ id, d: (c.get(id) ?? 0) - (p.get(id) ?? 0) }))
+    .filter((x) => (subio ? x.d > 0 : x.d < 0) && Math.abs(x.d) >= total * 0.15)
+    .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+    .slice(0, 2)
+    .map((x) => getCatFromSettings(x.id, s)?.nombre ?? x.id)
+    .filter((n) => n !== (getCatFromSettings(grupo, s)?.nombre ?? grupo))
+}
+
 export function computeInsights({ transactions, prevTransactions, budgets, settings: s, base, month, today = new Date() }: Params): Insight[] {
   const out: Insight[] = []
   const inc = sum(transactions, 'ingreso', base, s)
@@ -73,6 +96,9 @@ export function computeInsights({ transactions, prevTransactions, budgets, setti
     .sort((a, b) => Math.abs(b.cur - b.prev) - Math.abs(a.cur - a.prev))[0]
   if (cambio) {
     const pct = Math.round(((cambio.cur - cambio.prev) / cambio.prev) * 100)
+    // Un porcentaje alto sobre una base chica asusta sin decir por qué: se
+    // nombra lo que lo explica (p. ej. una refinanciación nueva en Deudas).
+    const causas = quienesExplican(cambio.id, transactions, prevTransactions, base, s, pct > 0)
     out.push({
       key: 'cambio',
       tone: pct > 0 ? 'bad' : 'good',
@@ -81,6 +107,9 @@ export function computeInsights({ transactions, prevTransactions, budgets, setti
         'Gastaron ', { bold: `${Math.abs(pct)}% ${pct > 0 ? 'más' : 'menos'}` },
         ` en ${getCatFromSettings(cambio.id, s)?.nombre ?? cambio.id} que en ${mesPrev} (`,
         { money: cambio.cur }, ' vs ', { money: cambio.prev }, ').',
+        ...(causas.length > 0
+          ? [` ${causas.length > 1 ? 'Lo explican' : 'Lo explica'} `, { bold: causas.join(' y ') }, '.']
+          : []),
       ],
     })
   }
