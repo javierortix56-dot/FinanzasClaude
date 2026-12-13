@@ -73,8 +73,11 @@ export interface ResultadoConciliacion {
 
 const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
 
-const REDES = ['visa', 'master', 'amex', 'american', 'cabal', 'naranja', 'diners']
+const REDES = ['visa', 'master', 'amex', 'cabal', 'naranja', 'diners']
 const redDe = (palabras: string[]) => REDES.find((red) => palabras.some((w) => w.startsWith(red)))
+/** Palabras del nombre, con "American Express" igualado a "amex" para que ambos nombres coincidan */
+const palabrasDe = (t: string) =>
+  norm(t).split(/\s+/).filter((w) => w.length >= 3 && w !== 'express').map((w) => (w.startsWith('american') ? 'amex' : w))
 
 /**
  * Tarjeta de la app que corresponde al emisor del resumen ("Visa BBVA"). Si la
@@ -84,13 +87,13 @@ const redDe = (palabras: string[]) => REDES.find((red) => palabras.some((w) => w
 export function tarjetaDelResumen(r: Resumen, tarjetas: Tarjeta[]): Tarjeta | undefined {
   const exacta = tarjetas.find((t) => resumenEsDe(r.emisor, t))
   if (exacta) return exacta
-  const pe = norm(r.emisor).split(/\s+/).filter((w) => w.length >= 3)
+  const pe = palabrasDe(r.emisor)
   const e = new Set(pe)
   const redE = redDe(pe)
   let mejor: { t: Tarjeta; n: number } | undefined
   for (const t of tarjetas) {
     if (t.emisorResumen?.trim()) continue
-    const pt = norm(t.nombre).split(/\s+/).filter((w) => w.length >= 3)
+    const pt = palabrasDe(t.nombre)
     const redT = redDe(pt)
     if (redE && redT && redE !== redT) continue
     const n = pt.filter((w) => e.has(w)).length

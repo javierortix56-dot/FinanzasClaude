@@ -303,6 +303,19 @@ function descripcionPago(t: Tarjeta, moneda: Currency) {
   return `Pago ${t.nombre}${moneda !== 'ARS' ? ` (${moneda})` : ''}`
 }
 
+/**
+ * JSON con las claves ordenadas: la base (jsonb) guarda las claves en otro
+ * orden, y comparar con JSON.stringify daba siempre distinto. Eso reescribía
+ * los pagos en cada sincronización y el realtime volvía a disparar otra.
+ */
+function canonico(v: unknown): string {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]]))
+      : x,
+  ) ?? 'null'
+}
+
 function mismoPago(a: Transaction, b: Transaction): boolean {
   return a.monto === b.monto
     && a.moneda === b.moneda
@@ -310,8 +323,8 @@ function mismoPago(a: Transaction, b: Transaction): boolean {
     && a.categoria === b.categoria
     && monthOf(a) === monthOf(b)
     && a.fecha.toDate().getDate() === b.fecha.toDate().getDate()
-    && JSON.stringify(a.pagoTarjeta) === JSON.stringify(b.pagoTarjeta)
-    && JSON.stringify(a.asignaciones) === JSON.stringify(b.asignaciones)
+    && canonico(a.pagoTarjeta) === canonico(b.pagoTarjeta)
+    && canonico(a.asignaciones ?? []) === canonico(b.asignaciones ?? [])
     && a.ejecutado === b.ejecutado
 }
 
@@ -339,6 +352,8 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
     shiftMonth(maxMes(hoy, mesVisto), 1),
     ...consumos.map((c) => mesPagoDeConsumo(dayOf(c), tarjetaDe(c.tarjetaId, s))),
     ...pagos.map((p) => p.pagoTarjeta!.mes),
+    // Compras reales con tarjeta: una compra después del cierre se paga dos meses después
+    ...reales.map((c) => mesPagoDeConsumo(c.fecha.slice(0, 10), tarjetaDe(c.tarjeta_id, s))),
   )
 
   const clave = (tarjetaId: string, mes: string, moneda: string) => `${tarjetaId}|${mes}|${moneda}`
