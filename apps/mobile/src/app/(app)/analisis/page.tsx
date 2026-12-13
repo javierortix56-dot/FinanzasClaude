@@ -7,6 +7,7 @@ import HistoricoTab from '@/components/analisis/HistoricoTab'
 import ResumenesTab from '@/components/resumenes/ResumenesTab'
 import PageHeader, { MonthSwitcher } from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
+import { usePestana } from '@/lib/pestana'
 
 type Tab = 'historico' | 'resumenes'
 
@@ -19,7 +20,7 @@ const TAB_LABELS: Record<Tab, string> = {
 
 export default function AnalisisPage() {
   const { currentMonth, prevMonth, nextMonth } = useTransactionStore()
-  const [tab, setTab] = useState<Tab>('historico')
+  const [tab, setTab] = usePestana<Tab>('analisis', TABS, 'historico')
   // Dirección del cambio de tab para deslizar el contenido hacia el lado correcto
   const [dir, setDir] = useState(1)
 

@@ -18,15 +18,17 @@ import { easeOut } from '@/components/ui/motion'
 import Collapse from '@/components/ui/Collapse'
 import { cuentaEnCaja } from '@finanzas/core/lib/tarjetas'
 import AvisoCierre from '@/components/consumos/AvisoCierre'
+import { usePestana } from '@/lib/pestana'
 
 type MainTab = 'movimientos' | 'asignacion'
+const MAIN_TABS: MainTab[] = ['movimientos', 'asignacion']
 
 export default function DashboardPage() {
   const { monedaBase } = useAuthStore()
   const { settings } = useSettingsStore()
   const { transactions, currentMonth, prevMonth, nextMonth } = useTransactionStore()
 
-  const [mainTab, setMainTab] = useState<MainTab>('movimientos')
+  const [mainTab, setMainTab] = usePestana<MainTab>('resumen', MAIN_TABS, 'movimientos')
   const [search, setSearch]   = useState('')
   // Hero compacto cuando se desplaza la lista (con histéresis para no "temblar")
   const [compact, setCompact] = useState(false)

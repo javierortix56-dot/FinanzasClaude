@@ -12,6 +12,7 @@ import { AnimatePresence, motion, type PanInfo } from 'motion/react'
 import PageHeader from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
 import { springSoft } from '@/components/ui/motion'
+import { useBackClose } from '@/lib/backClose'
 import CategoryTree from '@/components/ajustes/CategoryTree'
 import TarjetasAjustes from '@/components/ajustes/TarjetasAjustes'
 import CuposAjustes from '@/components/ajustes/CuposAjustes'
@@ -1123,6 +1124,8 @@ function Section({ label, icon, tint, hint, open, onToggle, children }: {
   onToggle: () => void
   children: React.ReactNode
 }) {
+  // "Atrás" del teléfono cierra la sub-página en lugar de salir de Ajustes
+  useBackClose(open, onToggle)
   // Deslizar hacia la derecha cierra la sub-página (como el "atrás" de iOS)
   function handleDragEnd(_: unknown, info: PanInfo) {
     if (info.offset.x > 90 || info.velocity.x > 500) onToggle()
