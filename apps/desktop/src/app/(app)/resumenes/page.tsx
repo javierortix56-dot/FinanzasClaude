@@ -14,7 +14,7 @@ import { GrupoComercio } from '@finanzas/core/lib/comercioReglas'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { addCompraCuotas, deleteCompraCuotas, restoreCompraCuotas, updateCompraCuotas } from '@finanzas/core/lib/cuotas'
 import { offerUndo } from '@finanzas/core/lib/undo'
-import { formatPct, getCatFromSettings, monthLabel } from '@finanzas/core/lib/constants'
+import { formatPct, getCatFromSettings, monthLabel, fechaCorta } from '@finanzas/core/lib/constants'
 import { CompraCuotas, Currency, Resumen, Settings, Tarjeta } from '@finanzas/core/types'
 import { toBase } from '@finanzas/core/lib/currency'
 import { AnalisisFinanciacion, Comparativa, Variacion } from '@finanzas/core/lib/resumenExtras'
@@ -35,8 +35,6 @@ const ACCEPT = '.pdf,.csv,.txt,.xlsx,application/pdf,text/csv'
 /** "octubre de 2026" → "Octubre de 2026" */
 const mesLabel = (p: string) => { const l = monthLabel(p); return l.charAt(0).toUpperCase() + l.slice(1) }
 
-const fechaCorta = (iso: string) =>
-  new Date(iso + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
 
 const pctFmt = (n: number) => `${n.toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`
 

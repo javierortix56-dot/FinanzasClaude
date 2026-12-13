@@ -21,7 +21,7 @@ import Sparkline from '@/components/ui/Sparkline'
 import ProgressBar from '@/components/ui/ProgressBar'
 import { InsightsList } from '@/components/InsightsList'
 import { toBase, txToBase } from '@finanzas/core/lib/currency'
-import { getCatFromSettings, getParentGroup, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, getParentGroup, monthLabel, shiftMonth, fechaCorta } from '@finanzas/core/lib/constants'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { fetchLastNMonths } from '@finanzas/core/lib/analytics'
 import { computeInsights } from '@finanzas/core/lib/insights'
@@ -453,7 +453,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
 
 function RecentRow({ t, settings, index, onClick }: { t: Transaction; settings: Settings; index: number; onClick: () => void }) {
   const cat = getCatFromSettings(t.categoria, settings)
-  const fechaStr = t.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
+  const fechaStr = fechaCorta(t.fecha.toDate())
   const ingreso = t.tipo === 'ingreso'
   return (
     <motion.button

@@ -10,7 +10,7 @@ import { usuarioId } from '@finanzas/core/lib/resumenes'
 import { fetchReglas } from '@finanzas/core/lib/comercioReglas'
 import { GastoLeido, guardarGastosLeidos, leerComprobante } from '@finanzas/core/lib/comprobantes'
 import { Destino, describirDestino, destinoGasto, fetchMovimientosDe } from '@finanzas/core/lib/modoGasto'
-import { getCatFromSettings } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, fechaCorta } from '@finanzas/core/lib/constants'
 import { Consumo, MedioPago, Settings, Transaction } from '@finanzas/core/types'
 import CategoriaSelect from '@/components/consumos/CategoriaSelect'
 import Sheet from '@/components/ui/Sheet'
@@ -160,7 +160,7 @@ export default function CapturaSheet({ archivo, modo, existentes, onClose }: {
                       <span className="text-[13px] font-bold text-gray-900 shrink-0"><Money value={g.monto} currency={g.moneda} animated={false} /></span>
                     </div>
                     <p className="text-[10.5px] text-gray-400">
-                      {new Date(g.fecha + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })}
+                      {fechaCorta(g.fecha)}
                       {g.cuotas && <> · {g.cuotas} cuotas (cárguelas desde Cuotas)</>}
                     </p>
                     {g.duplicado && (

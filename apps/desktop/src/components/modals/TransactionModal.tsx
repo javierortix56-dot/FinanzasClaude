@@ -23,7 +23,7 @@ import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { AbonoTarjeta, Asignacion, Currency, Transaction, TransactionType } from '@finanzas/core/types'
-import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth, getCatFromSettings } from '@finanzas/core/lib/constants'
+import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth, getCatFromSettings, fechaCorta } from '@finanzas/core/lib/constants'
 import { abonosDe, detallePago, guardarAbonos, mesPagoDeConsumo, nuevoIdAbono, presentarPago, tarjetaDe, tarjetaDeCategoriaPago, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
 import { cn } from '@finanzas/core/lib/utils'
 
@@ -565,8 +565,6 @@ function Form({
 interface AbonoForm extends Omit<AbonoTarjeta, 'monto'> { monto: string }
 const isoLocal = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const fechaCorta = (iso: string) =>
-  new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 /**

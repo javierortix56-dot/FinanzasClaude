@@ -9,7 +9,7 @@ import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
 import { addTransaction, updateTransaction, cloneTransactionToMonth, moveTransactionToMonth } from '@finanzas/core/lib/transactions'
-import { SHARED_USER_ID, SHARED_USERS, formatAmount, getParentGroup, getCatFromSettings, toLocalDateString, monthLabel, shiftMonth, DEFAULT_GASTO_CATEGORY_GROUPS, DEFAULT_INGRESO_CATEGORY_GROUPS } from '@finanzas/core/lib/constants'
+import { SHARED_USER_ID, SHARED_USERS, formatAmount, getParentGroup, getCatFromSettings, toLocalDateString, monthLabel, shiftMonth, DEFAULT_GASTO_CATEGORY_GROUPS, DEFAULT_INGRESO_CATEGORY_GROUPS, fechaCorta } from '@finanzas/core/lib/constants'
 import { tarjetaDe, esConsumoTarjeta, tarjetaDeCategoriaPago, mesPagoDeConsumo } from '@finanzas/core/lib/tarjetas'
 import PagoTarjetaSheet from '@/components/transactions/PagoTarjetaSheet'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
@@ -823,7 +823,7 @@ export default function TransactionModal() {
               {ingresoOptions.map(({ ing, remaining }) => {
                 const cat = getCatFromSettings(ing.categoria, settings ?? null)
                 const nombre = ing.descripcion?.trim() || cat?.nombre || ing.categoria
-                const dateStr = ing.fecha.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
+                const dateStr = fechaCorta(ing.fecha.toDate())
                 const draft = asigs.find((a) => a.ingresoId === ing.id)
                 const isSel = !!draft
                 // Disponible proyectado: lo que le quedaría restando lo que este movimiento le asigna

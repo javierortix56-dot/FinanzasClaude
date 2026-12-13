@@ -16,6 +16,7 @@ import Collapse from '@/components/ui/Collapse'
 import { Money } from '@/components/ui/AnimatedNumber'
 import ConsumoSheet from '@/components/consumos/ConsumoSheet'
 import { haptic } from '@/lib/haptics'
+import { fechaCorta } from '@finanzas/core/lib/constants'
 
 const COLOR = { ok: '#10b981', atento: '#f59e0b', excedido: '#f43f5e', sin_plan: '#94a3b8' } as const
 
@@ -100,7 +101,7 @@ function CupoFila({ c, base, abierto, onToggle, onRegistrar }: {
               <div className="min-w-0">
                 <p className="truncate text-[12px] font-medium text-gray-800">{x.comercio || 'Sin comercio'}</p>
                 <p className="text-[10px] text-gray-400">
-                  {new Date(x.fecha + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })}
+                  {fechaCorta(x.fecha)}
                   {x.fuente !== 'manual' && ` · ${x.fuente}`}
                 </p>
               </div>

@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Unlink, Check, Split, CreditCard } from 'lucide-react'
 import { Transaction, Settings, Currency, Tarjeta } from '@finanzas/core/types'
-import { getCatFromSettings, formatAmount } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
@@ -66,7 +66,7 @@ export default function AssignmentGroup({
 
   const barColor = isOver ? '#b4533f' : usedPercent >= 85 ? '#b8873b' : '#4e7d5b'
 
-  const incomeDate = income?.fecha.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
+  const incomeDate = income ? fechaCorta(income.fecha.toDate()) : undefined
 
   const blur = hideAmounts ? 'blur-sm select-none' : ''
 
@@ -188,7 +188,7 @@ export default function AssignmentGroup({
             items.map(({ exp, montoAsignado, esParcial }) => {
               const cat = getCatFromSettings(exp.categoria, settings)
               const isSelected = selectedIds.has(exp.id!)
-              const dateStr = exp.fecha.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
+              const dateStr = fechaCorta(exp.fecha.toDate())
 
               return (
                 <motion.div
