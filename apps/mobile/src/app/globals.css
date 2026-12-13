@@ -348,6 +348,14 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Al abrir una hoja, el bloqueo de scroll de Radix fija margin-left/right en
+   el body con !important y pisa el centrado (margin: 0 auto): la pantalla de
+   fondo se corría y se veía angosta. Se mantiene centrada. */
+html body[data-scroll-locked] {
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
 * {
   box-sizing: border-box;
 }

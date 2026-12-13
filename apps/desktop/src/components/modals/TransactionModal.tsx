@@ -231,42 +231,43 @@ function Form({
       tarjetaId,
     }
 
-    setSaving(true)
+    // Se cierra al instante: las listas ya muestran el cambio (guardado
+    // optimista en core). Si el servidor falla, el cambio se deshace solo y
+    // el aviso permite reabrir el formulario con lo cargado.
+    const guardar = editing?.id ? updateTransaction(editing.id, payload) : addTransaction(payload)
+    showToast(editing?.id ? 'Movimiento actualizado' : 'Movimiento agregado')
+    onClose()
     try {
-      if (editing?.id) {
-        await updateTransaction(editing.id, payload)
-        showToast('Movimiento actualizado')
-      } else {
-        await addTransaction(payload)
-        showToast('Movimiento agregado')
-      }
-
-      // Sincroniza el saldo de la cuenta de ahorro (misma lógica que mobile;
-      // antes desktop no la movía y el patrimonio quedaba desfasado).
-      try {
-        const txMonth = fecha.slice(0, 7)
-        const oldId = editing?.ahorroAssetId ?? ''
-        const newId = payload.ahorroAssetId ?? ''
-        if (editing?.id) {
-          if (oldId && oldId !== newId) {
-            await adjustAssetSaldo(oldId, -editing.monto, editing.fecha.toDate().toISOString().slice(0, 7))
-          }
-          if (newId) {
-            const delta = oldId === newId ? montoNum - editing.monto : montoNum
-            if (delta !== 0) await adjustAssetSaldo(newId, delta, txMonth)
-          }
-        } else if (newId) {
-          await adjustAssetSaldo(newId, montoNum, txMonth)
-        }
-      } catch (syncErr) {
-        console.error('[TransactionModal] ahorro sync:', syncErr)
-      }
-      onClose()
+      await guardar
     } catch (err) {
       console.error(err)
-      showToast('Error al guardar', 'error')
-    } finally {
-      setSaving(false)
+      const borrador = (editing?.id ? { ...editing, ...payload } : { ...payload }) as Transaction
+      showToast('No se pudo guardar el movimiento', 'error', {
+        label: 'Revisar',
+        onClick: () => useUIStore.getState().openEditModal(borrador),
+      })
+      return
+    }
+
+    // Sincroniza el saldo de la cuenta de ahorro (misma lógica que mobile),
+    // solo con el movimiento ya confirmado.
+    try {
+      const txMonth = fecha.slice(0, 7)
+      const oldId = editing?.ahorroAssetId ?? ''
+      const newId = payload.ahorroAssetId ?? ''
+      if (editing?.id) {
+        if (oldId && oldId !== newId) {
+          await adjustAssetSaldo(oldId, -editing.monto, editing.fecha.toDate().toISOString().slice(0, 7))
+        }
+        if (newId) {
+          const delta = oldId === newId ? montoNum - editing.monto : montoNum
+          if (delta !== 0) await adjustAssetSaldo(newId, delta, txMonth)
+        }
+      } else if (newId) {
+        await adjustAssetSaldo(newId, montoNum, txMonth)
+      }
+    } catch (syncErr) {
+      console.error('[TransactionModal] ahorro sync:', syncErr)
     }
   }
 
