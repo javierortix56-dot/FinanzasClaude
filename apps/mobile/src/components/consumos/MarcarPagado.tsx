@@ -11,7 +11,8 @@ import { desmarcarPagado, esCupo, marcarPagado } from '@finanzas/core/lib/modoGa
 import { formatAmount, getCatFromSettings } from '@finanzas/core/lib/constants'
 import { evalExpr } from '@finanzas/core/lib/calc'
 import { MedioPago, Settings, Transaction } from '@finanzas/core/types'
-import { esPagoDeDeuda, tarjetaDeCategoriaPago } from '@finanzas/core/lib/tarjetas'
+import { alternarAbono, esPagoDeDeuda, tarjetaDeCategoriaPago } from '@finanzas/core/lib/tarjetas'
+import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
 import ConsumoSheet from '@/components/consumos/ConsumoSheet'
 import { haptic } from '@/lib/haptics'
@@ -31,12 +32,20 @@ const mesDe = (t: Transaction) => {
 /**
  * Lo que hace el check (o el swipe) de un movimiento:
  *  - ingreso: alterna cobrado
+ *  - abono de un pago de tarjeta (fila propia): alterna pagado/pendiente de ese abono
  *  - pago de tarjeta: abre el pago para registrar los abonos (puede ser en partes)
  *  - gasto con cupo (Mercado, Uber…): no se tilda; abre "Registrar gasto" con su categoría
  *  - pago único pendiente: pide el monto real y lo marca pagado
  *  - pago único ya pagado: vuelve a pendiente con lo planificado
  */
 export function alternarEjecutado(tx: Transaction, s: Settings) {
+  if (tx.abonoDe) {
+    const ui = useUIStore.getState()
+    alternarAbono(tx, useTransactionStore.getState().transactions)
+      .then(() => ui.showToast(tx.ejecutado ? 'Abono pendiente' : 'Abono pagado'))
+      .catch((err) => { console.error(err); ui.showToast('Error al guardar', 'error') })
+    return
+  }
   if (tx.pagoTarjeta) { useUIStore.getState().openEditModal(tx); return }
   if (tx.tipo !== 'egreso') { markEjecutado(tx.id!, !tx.ejecutado); return }
   if (tx.ejecutado) { desmarcarPagado(tx); return }

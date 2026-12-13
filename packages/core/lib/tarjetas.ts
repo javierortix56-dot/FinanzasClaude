@@ -168,6 +168,95 @@ export async function guardarAbonos(tx: Transaction, abonos: AbonoTarjeta[]): Pr
   programarSyncPagos(0)
 }
 
+// ── Filas por abono ──────────────────────────────────────────────────────────
+
+const diaLocal = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+/**
+ * Parte cada pago de tarjeta con dos o más abonos en una fila por abono, para
+ * listarlos como movimientos: cada fila tiene su monto, su fecha, su estado
+ * (pagado o pendiente) y su ingreso. Solo es de pantalla: en la base el pago
+ * sigue siendo un movimiento (lo mantiene la sincronización de tarjetas).
+ * Los demás movimientos pasan sin cambios.
+ */
+export function dividirPorAbonos(txs: Transaction[]): Transaction[] {
+  const out: Transaction[] = []
+  for (const t of txs) {
+    const abonos = t.pagoTarjeta && t.id ? abonosDe(t) : []
+    if (abonos.length < 2) { out.push(t); continue }
+    const ordenados = [...abonos].sort((a, b) => a.fecha.localeCompare(b.fecha))
+    ordenados.forEach((a, i) => {
+      const fecha = diaLocal(a.fecha)
+      out.push({
+        ...t,
+        id: `${t.id}~${a.id}`,
+        monto: a.monto,
+        fecha: { toDate: () => new Date(fecha) },
+        ejecutado: a.pagado,
+        asignaciones: a.ingresoId ? [{ ingresoId: a.ingresoId, monto: a.monto }] : [],
+        abonoDe: { pagoId: t.id!, abonoId: a.id, n: i + 1, de: ordenados.length },
+      })
+    })
+  }
+  return out
+}
+
+/** El movimiento real detrás de una fila (la fila misma si no es de un abono) */
+export function movimientoDeFila(t: Transaction, txs: Transaction[]): Transaction {
+  if (!t.abonoDe) return t
+  return txs.find((x) => x.id === t.abonoDe!.pagoId) ?? t
+}
+
+/** Sufijo para el nombre de una fila de abono: " · 1/2" */
+export const etiquetaAbono = (t: Transaction) => (t.abonoDe ? ` · ${t.abonoDe.n}/${t.abonoDe.de}` : '')
+
+/** Abonos para guardar: los implícitos (pagos viejos) reciben un id propio */
+const conIdsPropios = (abonos: AbonoTarjeta[]) =>
+  abonos.map((a) => (a.id.startsWith('ab_implicito') ? { ...a, id: nuevoIdAbono() } : a))
+
+/** Alterna pagado/pendiente de un abono desde su fila */
+export async function alternarAbono(fila: Transaction, txs: Transaction[]): Promise<void> {
+  const pago = movimientoDeFila(fila, txs)
+  if (!fila.abonoDe || pago === fila) throw new Error('No es la fila de un abono')
+  const id = fila.abonoDe.abonoId
+  await guardarAbonos(pago, conIdsPropios(abonosDe(pago).map((a) => (a.id === id ? { ...a, pagado: !a.pagado } : a))))
+}
+
+/**
+ * Cambia el ingreso de varias filas de abono (asignar, reasignar o desasignar
+ * desde la pantalla de asignaciones). Devuelve cómo deshacerlo.
+ */
+export async function asignarFilasDeAbono(
+  cambios: { fila: Transaction; ingresoId: string | null }[],
+  txs: Transaction[],
+): Promise<() => Promise<void>> {
+  const porPago = new Map<string, Map<string, string | null>>()
+  for (const { fila, ingresoId } of cambios) {
+    if (!fila.abonoDe) continue
+    const m = porPago.get(fila.abonoDe.pagoId) ?? new Map()
+    m.set(fila.abonoDe.abonoId, ingresoId)
+    porPago.set(fila.abonoDe.pagoId, m)
+  }
+  const previos: { pago: Transaction; abonos: AbonoTarjeta[] }[] = []
+  for (const [pagoId, m] of porPago) {
+    const pago = txs.find((x) => x.id === pagoId)
+    if (!pago) continue
+    const antes = conIdsPropios(abonosDe(pago))
+    previos.push({ pago, abonos: antes })
+    const ids = abonosDe(pago).map((a) => a.id)
+    await guardarAbonos(pago, antes.map((a, i) => (m.has(ids[i]) ? { ...a, ingresoId: m.get(ids[i]) ?? null } : a)))
+  }
+  return async () => {
+    for (const { pago, abonos } of previos) {
+      const actual = useTransactionStore.getState().transactions.find((x) => x.id === pago.id) ?? pago
+      await guardarAbonos(actual, abonos)
+    }
+  }
+}
+
 /** Vencimiento del pago (YYYY-MM-DD) si se conoce por un resumen */
 export const vencimientoDe = (p: PagoTarjeta) => p.resumen?.vencimiento ?? null
 

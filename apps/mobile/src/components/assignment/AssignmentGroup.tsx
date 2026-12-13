@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Unlink, Check, Split, CreditCard } from 'lucide-react'
 import { Transaction, Settings, Currency, Tarjeta } from '@finanzas/core/types'
 import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
+import { etiquetaAbono } from '@finanzas/core/lib/tarjetas'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
@@ -227,7 +228,7 @@ export default function AssignmentGroup({
                     className="flex-1 min-w-0 text-left"
                   >
                     <p className={`text-xs font-semibold text-gray-900 truncate ${exp.ejecutado ? 'line-through' : ''}`}>
-                      {exp.descripcion || cat?.nombre || exp.categoria}
+                      {exp.descripcion || cat?.nombre || exp.categoria}{etiquetaAbono(exp)}
                     </p>
                     <p className="text-[11px] text-gray-400 mt-px flex items-center gap-1 min-w-0">
                       <span className="truncate">{dateStr}{cat ? ` · ${cat.nombre}` : ''}</span>
