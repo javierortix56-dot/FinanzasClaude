@@ -19,7 +19,7 @@ import { cuentaEnCaja, esConsumoTarjeta, saldoQuePasa, tarjetaDe } from '@finanz
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
 import { stagger } from '@/components/ui/motion'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
-import { getCatFromSettings, getParentGroup, SHARED_USERS } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, getParentGroup, SHARED_USERS, fechaCorta } from '@finanzas/core/lib/constants'
 import { markEjecutado } from '@finanzas/core/lib/transactions'
 import { txToBase } from '@finanzas/core/lib/currency'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
@@ -376,7 +376,7 @@ function LedgerRow({
   const [menuOpen, setMenuOpen] = useState(false)
   const cat = getCatFromSettings(t.categoria, settings)
   const persona = SHARED_USERS.find((u) => u.id === t.creadoPor)?.nombre ?? '—'
-  const fecha = t.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
+  const fecha = fechaCorta(t.fecha.toDate())
   // El renglón en USD es una referencia, no un importe operable: se redondea
   // para que la columna de montos no se llene de decimales.
   const usd = Math.round(txToBase(t, 'USD', settings))

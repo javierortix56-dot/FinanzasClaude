@@ -3,7 +3,7 @@
 import { motion } from 'motion/react'
 import { CheckCircle2, CreditCard } from 'lucide-react'
 import { Transaction, Settings, Currency } from '@finanzas/core/types'
-import { getCatFromSettings, formatAmount } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import Sheet from '@/components/ui/Sheet'
 import ProgressBar from '@/components/ui/ProgressBar'
@@ -48,10 +48,7 @@ export default function ReassignModal({
         <div className="space-y-2">
           {ingresos.map((inc, i) => {
             const cat = getCatFromSettings(inc.categoria, settings)
-            const dateStr = inc.fecha.toDate().toLocaleDateString('es-AR', {
-              day: 'numeric',
-              month: 'short',
-            })
+            const dateStr = fechaCorta(inc.fecha.toDate())
             const incBase = txToBase(inc, monedaBase, settings)
             const totalAsignado = egresos.reduce((sum, e) => sum + e.asignaciones
               .filter((a) => a.ingresoId === inc.id)

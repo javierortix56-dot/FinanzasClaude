@@ -11,7 +11,7 @@ import {
   abonosDe, detallePago, guardarAbonos, nuevoIdAbono, presentarPago, tarjetaDe, vencimientoDe,
   type DetallePago,
 } from '@finanzas/core/lib/tarjetas'
-import { formatAmount, getCatFromSettings, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
+import { formatAmount, getCatFromSettings, monthLabel, shiftMonth, fechaCorta } from '@finanzas/core/lib/constants'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { evalExpr } from '@finanzas/core/lib/calc'
@@ -25,8 +25,6 @@ interface AbonoForm extends Omit<AbonoTarjeta, 'monto'> { monto: string }
 
 const isoLocal = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const fechaCorta = (iso: string) =>
-  new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
 const r2 = (n: number) => Math.round(n * 100) / 100
 const tasa = (tem: number) => tem.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 const desdePago = (tx: Transaction): AbonoForm[] => abonosDe(tx).map((a) => ({ ...a, monto: String(a.monto) }))

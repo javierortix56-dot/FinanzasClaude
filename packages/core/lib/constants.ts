@@ -152,6 +152,17 @@ export function formatPct(n: number, decimales = 1): string {
   return `${n.toLocaleString('es-AR', { maximumFractionDigits: decimales })}%`
 }
 
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+/**
+ * Fecha corta igual en toda la app: "9 dic". Acepta una fecha o un día
+ * 'YYYY-MM-DD' (se lee como fecha local, sin corrimiento por zona horaria).
+ */
+export function fechaCorta(fecha: Date | string): string {
+  const d = typeof fecha === 'string' ? new Date(`${fecha.slice(0, 10)}T12:00:00`) : fecha
+  return `${d.getDate()} ${MESES_CORTOS[d.getMonth()]}`
+}
+
 export function monthLabel(month: string): string {
   const [year, mon] = month.split('-').map(Number)
   const d = new Date(year, mon - 1, 1)

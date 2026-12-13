@@ -8,7 +8,8 @@ import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { Transaction, Currency, Settings } from '@finanzas/core/types'
-import { getCatFromSettings, formatAmount } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
+import { pagoVencido } from '@finanzas/core/lib/pagosMes'
 import { txToBase } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { esCupo } from '@finanzas/core/lib/modoGasto'
@@ -38,7 +39,8 @@ interface TxRowProps {
 const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linkedLabel, onEdit, index }: TxRowProps & { index: number }) {
   const cat = getCatFromSettings(tx.categoria, settings)
   const isIngreso = tx.tipo === 'ingreso'
-  const dateStr = tx.fecha.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
+  const dateStr = fechaCorta(tx.fecha.toDate())
+  const vencido = pagoVencido(tx, settings ?? DEFAULT_SETTINGS)
   const dotColor = cat?.color ?? (isIngreso ? '#4e7d5b' : '#b4533f')
   const montoBase = txToBase(tx, monedaBase, settings ?? DEFAULT_SETTINGS)
   const blur = hideAmounts ? 'blur-[5px] select-none' : ''
@@ -161,7 +163,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       <div className="flex items-center justify-between mt-0.5 gap-1 min-w-0">
         <span className="text-[10px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
           <span style={{ color: dotColor }} className="inline-flex"><CategoryIcon cat={cat} size={10} /></span>
-          {dateStr}
+          {vencido ? <span className="font-semibold text-rose-500">Vencido {dateStr}</span> : dateStr}
         </span>
         {tx.moneda !== monedaBase ? (
           <span className={`text-[10px] text-gray-400 tabular-nums truncate ${blur}`}>

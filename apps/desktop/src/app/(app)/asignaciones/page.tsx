@@ -15,7 +15,7 @@ import { MoneyText } from '@/components/MoneyText'
 import { LedgerStats, LedgerTabs } from '@/components/ledger/LedgerHeader'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
-import { getCatFromSettings, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, monthLabel, shiftMonth, fechaCorta as fechaCortaCore } from '@finanzas/core/lib/constants'
 import { cuentaEnCaja, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
 import { planAutoAssign } from '@finanzas/core/lib/autoAssign'
 import { updateAsignacionesWithUndo } from '@finanzas/core/lib/undo'
@@ -24,8 +24,7 @@ import { cn } from '@finanzas/core/lib/utils'
 import { Currency, Settings, Transaction } from '@finanzas/core/types'
 import { stagger } from '@/components/ui/motion'
 
-const fechaCorta = (t: Transaction) =>
-  t.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
+const fechaCorta = (t: Transaction) => fechaCortaCore(t.fecha.toDate())
 
 const plural = (n: number, s: string) => `${n} ${s}${n !== 1 ? 's' : ''}`
 

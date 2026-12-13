@@ -164,8 +164,9 @@ export default function HistoricoTab() {
   })()
 
   // ── Top 5 gastos del mes ──────────────────────────────────────────────────
-  const topGastos = aCategorias(transactions)
-    .filter((t) => t.tipo === 'egreso')
+  // Misma vista que Resumen y Plan: el pago de la tarjeta por su monto total
+  const topGastos = transactions
+    .filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t))
     .map((t) => ({ t, montoBase: txToBase(t, base, s) }))
     .sort((a, b) => b.montoBase - a.montoBase)
     .slice(0, 5)
