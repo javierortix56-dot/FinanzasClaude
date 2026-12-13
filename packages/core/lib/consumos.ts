@@ -40,15 +40,87 @@ export async function fetchConsumos(desdeMes: string, hastaMes?: string): Promis
 }
 
 /** Consumos desde `desdeMes`, con cambios en vivo */
+// Una sola conexión en tiempo real y una sola consulta por "desde mes" para
+// toda la app: antes cada pantalla abría la suya y recargaba todo a cada cambio.
+interface GrupoConsumos {
+  oyentes: Set<(c: Consumo[]) => void>
+  ultimo: Consumo[] | null
+}
+const grupos = new Map<string, GrupoConsumos>()
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let canalConsumos: any = null
+let timerConsumos: ReturnType<typeof setTimeout> | null = null
+
+function emitirGrupo(g: GrupoConsumos) {
+  if (g.ultimo) for (const cb of g.oyentes) cb(g.ultimo)
+}
+
+function cargarGrupo(desdeMes: string) {
+  fetchConsumos(desdeMes)
+    .then((c) => {
+      const g = grupos.get(desdeMes)
+      if (!g) return
+      g.ultimo = c
+      emitirGrupo(g)
+    })
+    .catch((e) => console.error('[consumos]', e))
+}
+
+/** Varios cambios seguidos (p. ej. una carga de resumen) → una sola recarga */
+function recargarGrupos() {
+  if (timerConsumos) clearTimeout(timerConsumos)
+  timerConsumos = setTimeout(() => {
+    timerConsumos = null
+    for (const desde of grupos.keys()) cargarGrupo(desde)
+  }, 250)
+}
+
+/** Cambio propio: se ve al instante en todas las pantallas, antes del servidor */
+function aplicarLocal(cambio: (lista: Consumo[]) => Consumo[]) {
+  for (const g of grupos.values()) {
+    if (!g.ultimo) continue
+    g.ultimo = cambio(g.ultimo)
+    emitirGrupo(g)
+  }
+}
+
 export function subscribeToConsumos(desdeMes: string, callback: (c: Consumo[]) => void): () => void {
-  let active = true
-  const cargar = () => fetchConsumos(desdeMes).then((c) => { if (active) callback(c) }).catch((e) => console.error('[consumos]', e))
-  cargar()
-  const channel = supabase
-    .channel(`consumos-${crypto.randomUUID()}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'consumos' }, cargar)
-    .subscribe()
-  return () => { active = false; supabase.removeChannel(channel) }
+  let g = grupos.get(desdeMes)
+  const nuevo = !g
+  if (!g) {
+    g = { oyentes: new Set(), ultimo: null }
+    grupos.set(desdeMes, g)
+  }
+  g.oyentes.add(callback)
+  if (nuevo) cargarGrupo(desdeMes)
+  else if (g.ultimo) callback(g.ultimo)
+
+  if (!canalConsumos) {
+    let conectado = false
+    canalConsumos = supabase
+      .channel(`consumos-${crypto.randomUUID()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'consumos' }, recargarGrupos)
+      .subscribe((status: string) => {
+        // Al reconectar se pudieron perder eventos
+        if (status === 'SUBSCRIBED') {
+          if (conectado) recargarGrupos()
+          conectado = true
+        }
+      })
+  }
+
+  return () => {
+    const grupo = grupos.get(desdeMes)
+    if (grupo) {
+      grupo.oyentes.delete(callback)
+      if (grupo.oyentes.size === 0) grupos.delete(desdeMes)
+    }
+    if (grupos.size === 0 && canalConsumos) {
+      if (timerConsumos) { clearTimeout(timerConsumos); timerConsumos = null }
+      supabase.removeChannel(canalConsumos)
+      canalConsumos = null
+    }
+  }
 }
 
 /** Guarda varios consumos juntos y ofrece deshacer */
@@ -75,14 +147,22 @@ export async function actualizarConsumo(id: string, cambios: Partial<Omit<Consum
   if (cambios.descripcion !== undefined) row.descripcion = cambios.descripcion
   if (cambios.medio !== undefined) row.medio = cambios.medio
   if (cambios.tarjetaId !== undefined) row.tarjeta_id = cambios.tarjetaId
+  aplicarLocal((l) => l.map((c) => (c.id === id ? { ...c, ...cambios } : c)))
   const { error } = await supabase.from('consumos').update(row).eq('id', id)
-  if (error) throw error
+  if (error) {
+    recargarGrupos()
+    throw error
+  }
   recalcularPagos()
 }
 
 export async function borrarConsumo(c: Consumo) {
+  aplicarLocal((l) => l.filter((x) => x.id !== c.id))
   const { error } = await supabase.from('consumos').delete().eq('id', c.id!)
-  if (error) throw error
+  if (error) {
+    recargarGrupos()
+    throw error
+  }
   recalcularPagos()
   offerUndo(`"${c.comercio || 'Consumo'}" eliminado`, async () => {
     const { id: _id, ...resto } = c
