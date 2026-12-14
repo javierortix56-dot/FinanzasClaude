@@ -13,7 +13,7 @@ import { deleteTransactionsWithUndo, updateAsignacionesWithUndo, offerUndo } fro
 import { haptic } from '@/lib/haptics'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { SHARED_USERS, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
-import { asignarFilasDeAbono, dividirPorAbonos, esConsumoTarjeta, movimientoDeFila, necesitaRespaldo, tarjetaDe } from '@finanzas/core/lib/tarjetas'
+import { asignarFilasDeAbono, dividirPorAbonos, esConsumoTarjeta, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { planAutoAssign } from '@finanzas/core/lib/autoAssign'
 import { Transaction, Currency } from '@finanzas/core/types'
 import AssignmentGroup, { GroupItem } from './AssignmentGroup'
@@ -91,17 +91,19 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     ;(s.tarjetas ?? []).forEach((t) => map.set(`tc:${t.id}`, { income: null, items: [] }))
     map.set('unassigned', { income: null, items: [] })
     egresos.forEach((exp) => {
-      const validas = exp.asignaciones.filter((a) => ingresoIds.has(a.ingresoId))
+      const validas = exp.asignaciones.filter((a) => ingresoIds.has(a.ingresoId) && a.monto > 0)
       if (esConsumoTarjeta(exp) && map.has(`tc:${exp.tarjetaId}`)) {
         map.get(`tc:${exp.tarjetaId}`)!.items.push({ exp, montoAsignado: exp.monto, esParcial: false })
-      } else if (validas.length === 0) {
-        // Un pago de tarjeta con abono 0 no necesita ingreso
-        if (necesitaRespaldo(exp, ingresoIds)) map.get('unassigned')!.items.push({ exp, montoAsignado: exp.monto, esParcial: false })
-      } else {
-        validas.forEach((a) => {
-          map.get(a.ingresoId)!.items.push({ exp, montoAsignado: a.monto, esParcial: validas.length > 1 })
-        })
+        return
       }
+      // Lo que falta asignar (todo, o el resto de un egreso dividido) queda en
+      // "Sin asignar": la parte pendiente no desaparece. Un pago con abono 0 no necesita ingreso.
+      const falta = faltaAsignar(exp, ingresoIds)
+      const partes = validas.length + (falta > 0 ? 1 : 0)
+      validas.forEach((a) => {
+        map.get(a.ingresoId)!.items.push({ exp, montoAsignado: a.monto, esParcial: partes > 1 })
+      })
+      if (falta > 0) map.get('unassigned')!.items.push({ exp, montoAsignado: falta, esParcial: partes > 1 })
     })
     return map
   }, [ingresos, egresos, s.tarjetas])
@@ -165,6 +167,22 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     )
   }
 
+  /**
+   * Asignaciones de un egreso al reasignarlo a un ingreso. Si estaba dividido y
+   * le faltaba una parte, solo esa parte va al destino (lo ya asignado se conserva);
+   * si no, todo el egreso pasa al destino.
+   */
+  function asignarAIngreso(tx: Transaction, destino: string) {
+    const ingresoIds = new Set(ingresos.map((i) => i.id!))
+    const validas = tx.asignaciones.filter((a) => ingresoIds.has(a.ingresoId) && a.monto > 0)
+    const falta = faltaAsignar(tx, ingresoIds)
+    if (validas.length === 0 || falta <= 0) return [{ ingresoId: destino, monto: tx.monto }]
+    const misma = validas.find((a) => a.ingresoId === destino)
+    return misma
+      ? validas.map((a) => (a === misma ? { ...a, monto: Math.round((a.monto + falta) * 100) / 100 } : a))
+      : [...validas, { ingresoId: destino, monto: falta }]
+  }
+
   /** Destino: id de ingreso o `tc:<id>` para una tarjeta */
   async function reassignSelected(destino: string) {
     const tarjetaId = destino.startsWith('tc:') ? destino.slice(3) : null
@@ -172,7 +190,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     const elegidos = egresos.filter((e) => selectedIds.has(e.id!) && !(tarjetaId && e.pagoTarjeta))
     if (elegidos.length) {
       await cambiarAsignaciones(
-        elegidos.map((tx) => ({ tx, asignaciones: tarjetaId ? [] : [{ ingresoId: destino, monto: tx.monto }], tarjetaId: tx.abonoDe ? undefined : tarjetaId })),
+        elegidos.map((tx) => ({ tx, asignaciones: tarjetaId ? [] : asignarAIngreso(tx, destino), tarjetaId: tx.abonoDe ? undefined : tarjetaId })),
         `${elegidos.length} egreso${elegidos.length !== 1 ? 's' : ''} reasignado${elegidos.length !== 1 ? 's' : ''}`,
       )
     }

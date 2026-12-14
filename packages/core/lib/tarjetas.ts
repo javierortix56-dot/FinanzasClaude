@@ -19,6 +19,7 @@ import { supabase } from './supabase'
 import { rowToTx, txToRow } from './transactions'
 import { fetchCuotas, cuotaEnMes, updateCompraCuotas } from './cuotas'
 import { updateSettings } from './settings'
+import { toBase, txMonth } from './currency'
 import { shiftMonth, getCurrentMonth, getParentGroup } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
 import { useTransactionStore } from '../store/useTransactionStore'
@@ -83,14 +84,29 @@ export function aCategorias(txs: Transaction[]): Transaction[] {
 }
 
 /**
- * Egreso que todavía necesita un ingreso de respaldo: no está asignado a un
- * ingreso existente, no va a una tarjeta y tiene algo que pagar.
+ * Lo que a un egreso le falta asignar, en su moneda: el monto menos lo asignado
+ * a ingresos que existen. Si se dividió y solo una parte tiene ingreso, el resto
+ * sigue pendiente (no desaparece). 0 para ingresos y consumos con tarjeta.
+ */
+export function faltaAsignar(t: Transaction, ingresoIds: ReadonlySet<string | undefined>): number {
+  if (t.tipo !== 'egreso' || esConsumoTarjeta(t) || t.monto <= 0) return 0
+  const asignado = t.asignaciones.filter((a) => ingresoIds.has(a.ingresoId)).reduce((x, a) => x + a.monto, 0)
+  const falta = r2(t.monto - asignado)
+  return falta > 0.005 ? falta : 0
+}
+
+/** faltaAsignar en la moneda base, con la cotización del mes del egreso */
+export function faltaAsignarBase(t: Transaction, ingresoIds: ReadonlySet<string | undefined>, base: Currency, s: Settings): number {
+  const falta = faltaAsignar(t, ingresoIds)
+  return falta > 0 ? toBase(falta, t.moneda, base, s, txMonth(t)) : 0
+}
+
+/**
+ * Egreso que todavía necesita un ingreso de respaldo, del todo o en parte: no va
+ * a una tarjeta, tiene algo que pagar y lo asignado no cubre su monto.
  */
 export function necesitaRespaldo(t: Transaction, ingresoIds: ReadonlySet<string | undefined>): boolean {
-  return t.tipo === 'egreso'
-    && !esConsumoTarjeta(t)
-    && t.monto > 0
-    && !t.asignaciones.some((a) => ingresoIds.has(a.ingresoId))
+  return faltaAsignar(t, ingresoIds) > 0
 }
 
 /** Lo que el pago deja para el mes siguiente */

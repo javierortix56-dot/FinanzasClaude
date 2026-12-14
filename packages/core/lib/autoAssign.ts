@@ -1,6 +1,6 @@
 import { Asignacion, Currency, Settings, Transaction } from '../types'
 import { toBase, txToBase, txMonth } from './currency'
-import { necesitaRespaldo } from './tarjetas'
+import { faltaAsignar, necesitaRespaldo } from './tarjetas'
 
 /** Día (YYYY-MM-DD) de un movimiento, para comparar fechas sin la hora */
 const dia = (t: Transaction) => {
@@ -23,6 +23,7 @@ const dia = (t: Transaction) => {
  *    próximo en adelante.
  * 4. Si no alcanza ni con todos, lo que falta queda sobre el ingreso que le
  *    corresponde por fecha (su disponible queda en negativo, a la vista).
+ * 5. Un egreso asignado en parte conserva lo que ya tiene: solo se asigna lo que falta.
  */
 export function planAutoAssign(
   ingresos: Transaction[],
@@ -50,7 +51,10 @@ export function planAutoAssign(
   )
 
   return ordered.map((exp) => {
-    const expBase = txToBase(exp, base, s)
+    // Lo ya asignado a ingresos existentes se conserva; se planifica solo lo que falta
+    const previas = exp.asignaciones.filter((a) => ingresoIds.has(a.ingresoId) && a.monto > 0)
+    const faltaMoneda = faltaAsignar(exp, ingresoIds)
+    const expBase = exp.monto > 0 ? txToBase(exp, base, s) * (faltaMoneda / exp.monto) : 0
     const d = dia(exp)
 
     // Orden de preferencia: cobrados hasta esa fecha (el más reciente primero)
@@ -82,15 +86,18 @@ export function planAutoAssign(
     for (const p of partes) capacity.set(p.inc.id!, (capacity.get(p.inc.id!) ?? 0) - p.base)
 
     // A la moneda del egreso; la última parte se ajusta para que la suma sea exacta
-    const factor = expBase > 0 ? exp.monto / expBase : 0
-    const asignaciones: Asignacion[] = []
+    const factor = expBase > 0 ? faltaMoneda / expBase : 0
+    const asignaciones: Asignacion[] = previas.map((a) => ({ ...a }))
     let acumulado = 0
     partes.forEach((p, i) => {
       const monto = i === partes.length - 1
-        ? Math.round((exp.monto - acumulado) * 100) / 100
+        ? Math.round((faltaMoneda - acumulado) * 100) / 100
         : Math.round(p.base * factor * 100) / 100
       acumulado += monto
-      if (monto > 0) asignaciones.push({ ingresoId: p.inc.id!, monto })
+      if (monto <= 0) return
+      const misma = asignaciones.find((a) => a.ingresoId === p.inc.id)
+      if (misma) misma.monto = Math.round((misma.monto + monto) * 100) / 100
+      else asignaciones.push({ ingresoId: p.inc.id!, monto })
     })
     return { exp, asignaciones }
   })

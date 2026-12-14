@@ -16,7 +16,7 @@ import { LedgerStats, LedgerTabs } from '@/components/ledger/LedgerHeader'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { getCatFromSettings, monthLabel, shiftMonth, fechaCorta as fechaCortaCore } from '@finanzas/core/lib/constants'
-import { cuentaEnCaja, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
+import { cuentaEnCaja, faltaAsignarBase, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
 import { planAutoAssign } from '@finanzas/core/lib/autoAssign'
 import { updateAsignacionesWithUndo } from '@finanzas/core/lib/undo'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
@@ -55,7 +55,7 @@ export default function AsignacionesPage() {
 
   // Lo que sale de los ingresos este mes: los consumos con tarjeta se pagan el próximo
   const totalEgresos = egresos.filter(cuentaEnCaja).reduce((s, t) => s + txToBase(t, base, settings), 0)
-  const sinAsignarTotal = sinAsignar.reduce((s, t) => s + txToBase(t, base, settings), 0)
+  const sinAsignarTotal = sinAsignar.reduce((s, t) => s + faltaAsignarBase(t, ingresoIds, base, settings), 0)
   const asignados = totalEgresos - sinAsignarTotal
   const pctAsignado = totalEgresos > 0 ? (asignados / totalEgresos) * 100 : 0
 
