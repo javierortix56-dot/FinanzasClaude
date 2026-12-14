@@ -16,7 +16,7 @@ import { LedgerStats, LedgerTabs } from '@/components/ledger/LedgerHeader'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { getCatFromSettings, monthLabel, shiftMonth, fechaCorta as fechaCortaCore } from '@finanzas/core/lib/constants'
-import { cuentaEnCaja, faltaAsignarBase, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
+import { cuentaEnCaja, faltaAsignar, faltaAsignarBase, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
 import { planAutoAssign } from '@finanzas/core/lib/autoAssign'
 import { updateAsignacionesWithUndo } from '@finanzas/core/lib/undo'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
@@ -271,6 +271,7 @@ export default function AsignacionesPage() {
             onToggle={() => toggle('_sin', true)}
             settings={settings}
             egresos={sinAsignar}
+            montoDe={(e) => faltaAsignar(e, ingresoIds)}
             selected={selected}
             onSelect={toggleSelect}
           />
@@ -298,6 +299,7 @@ export default function AsignacionesPage() {
               onUnassignAll={g.asignados.length > 0 ? () => desasignarGrupo(g.ingreso, g.asignados) : undefined}
               settings={settings}
               egresos={g.asignados}
+              montoDe={(e) => e.asignaciones.filter((a) => a.ingresoId === g.ingreso.id).reduce((x, a) => x + a.monto, 0)}
               selected={selected}
               onSelect={toggleSelect}
             />
@@ -396,7 +398,7 @@ export default function AsignacionesPage() {
 
 function GrupoCard({
   index, titulo, meta, total, sub, capacity, base, expanded, onToggle, onUnassignAll,
-  settings, egresos, selected, onSelect, tone,
+  settings, egresos, selected, onSelect, tone, montoDe,
 }: {
   index: number
   titulo: React.ReactNode
@@ -414,6 +416,8 @@ function GrupoCard({
   selected: Set<string>
   onSelect: (id: string) => void
   tone?: 'warning'
+  /** Monto de cada egreso en este grupo (la parte asignada a este ingreso o la que falta); sin indicar: el monto completo */
+  montoDe?: (e: Transaction) => number
 }) {
   const warning = tone === 'warning'
   const over = capacity !== undefined && capacity > 100
@@ -517,7 +521,7 @@ function GrupoCard({
                     <span className="truncate font-medium text-foreground">
                       {txLabel(e, settings)}
                     </span>
-                    {e.asignaciones.length > 1 && (
+                    {(e.asignaciones.length > 1 || (montoDe && Math.abs(montoDe(e) - e.monto) > 0.005)) && (
                       <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-px text-[10px] font-semibold text-primary">dividido</span>
                     )}
                     {!e.ejecutado && (
@@ -525,7 +529,7 @@ function GrupoCard({
                     )}
                   </span>
                   <span className="whitespace-nowrap font-bold tnum text-expense">
-                    −<MoneyText amount={e.monto} currency={e.moneda} />
+                    −<MoneyText amount={montoDe ? montoDe(e) : e.monto} currency={e.moneda} />
                   </span>
                 </motion.label>
               )
