@@ -16,7 +16,7 @@ import { esCupo } from '@finanzas/core/lib/modoGasto'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { Money } from '@/components/ui/AnimatedNumber'
 import { springPop, stagger, pulse } from '@/components/ui/motion'
-import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
+import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { deleteTransactionsWithUndo } from '@/lib/undo'
 import { haptic } from '@/lib/haptics'
 import { CategoryIcon } from '@/lib/categoryIcons'
@@ -171,13 +171,13 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
           </span>
         ) : tx.tipo === 'egreso' && (
           linkedLabel
-            ? <span className="text-[10px] font-semibold text-primary truncate max-w-[60%]">→ {linkedLabel}</span>
+            ? <span className={`text-[10px] font-semibold truncate max-w-[60%] ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</span>
             : <span className="text-[10px] font-semibold text-amber-500 flex-shrink-0">Sin asignar</span>
         )}
       </div>
       {tx.moneda !== monedaBase && tx.tipo === 'egreso' && (
         linkedLabel
-          ? <p className="text-[10px] font-semibold text-primary truncate mt-0.5">→ {linkedLabel}</p>
+          ? <p className={`text-[10px] font-semibold truncate mt-0.5 ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</p>
           : <p className="text-[10px] font-semibold text-amber-500 mt-0.5">Sin asignar</p>
       )}
     </motion.div>
@@ -274,6 +274,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
   // Egresos divididos muestran el primer ingreso + "+N".
   const linkedLabels = useMemo(() => {
     const byId = new Map(transactions.map((t) => [t.id, t]))
+    const ingresoIds = new Set(transactions.filter((t) => t.tipo === 'ingreso').map((t) => t.id))
     const labels = new Map<string, string>()
     for (const t of [...transactions, ...egresos.filter((e) => e.abonoDe)]) {
       const tarjeta = esConsumoTarjeta(t) ? tarjetaDe(t.tarjetaId, settings) : undefined
@@ -286,6 +287,8 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
       const first = linked[0]
       let label = first.descripcion?.trim() || getCatFromSettings(first.categoria, settings)?.nombre || first.categoria
       if (linked.length > 1) label += ` +${linked.length - 1}`
+      // Asignado en parte: el resto sigue sin ingreso y se marca
+      if (faltaAsignar(t, ingresoIds) > 0) label += ' · parcial'
       labels.set(t.id!, label)
     }
     return labels
