@@ -27,7 +27,7 @@ import { fetchLastNMonths } from '@finanzas/core/lib/analytics'
 import { computeInsights } from '@finanzas/core/lib/insights'
 import { calcularCupos, Cupo } from '@finanzas/core/lib/planVsReal'
 import { useConsumos } from '@finanzas/core/lib/useConsumos'
-import { aCategorias, cuentaEnCaja, esConsumoTarjeta, necesitaRespaldo, saldoQuePasa } from '@finanzas/core/lib/tarjetas'
+import { aCategorias, cuentaEnCaja, esConsumoTarjeta, faltaAsignarBase, saldoQuePasa } from '@finanzas/core/lib/tarjetas'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { Currency, Transaction, Settings } from '@finanzas/core/types'
 import { PageScroll } from '@/components/shell/PageScroll'
@@ -166,8 +166,7 @@ export default function DashboardPage() {
 
   const ingresoIds = new Set(ingresos.map((i) => i.id))
   const sinAsignarTotal = egresos
-    .filter((e) => necesitaRespaldo(e, ingresoIds))
-    .reduce((sum, t) => sum + txToBase(t, base, s), 0)
+    .reduce((sum, t) => sum + faltaAsignarBase(t, ingresoIds, base, s), 0)
 
   const recientes = [...transactions]
     .sort((a, b) => b.fecha.toDate().getTime() - a.fecha.toDate().getTime())
