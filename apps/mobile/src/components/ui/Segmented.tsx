@@ -53,6 +53,7 @@ export default function Segmented<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => { if (!active) haptic('light'); onChange(opt.value) }}
+            style={active && solid && !opt.activeColor ? { color: 'var(--primary-foreground)' } : undefined}
             className={`relative flex-1 ${vertical ? 'px-3' : 'px-2'} ${SIZES[size]} rounded-[11px] font-semibold whitespace-nowrap transition-colors duration-200 ${
               active
                 ? solid ? 'text-white' : 'text-gray-900'

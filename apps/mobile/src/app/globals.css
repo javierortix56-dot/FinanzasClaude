@@ -162,7 +162,9 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root[data-theme="lima"],
+:root[data-theme="atardecer"] {
   --background: #121517;
   --foreground: #ece9e2;
   --surface: #1b2024;
@@ -215,6 +217,96 @@
   --color-blue-50:   #14203a;
   --color-blue-200:  #274572;
   --color-orange-50: #2d1d10;
+}
+
+/* ── Paletas oscuras alternativas ───────────────────────────────────────────
+   Heredan todo del bloque oscuro de arriba y cambian fondo, acento y grises.
+   El acento es claro (lima/naranja): el texto sobre él va oscuro (--primary-foreground). */
+:root[data-theme="lima"] {
+  /* Neon Lime #a1f373 sobre Deep Space #0a0a14 */
+  --background: #0a0a14;
+  --foreground: #eef0f5;
+  --surface: #14141f;
+  --primary: #a1f373;
+  --primary-2: #c2f8a1;
+  --primary-foreground: #0a0a14;
+  --income: #a1f373;
+  --expense: #ff7b6b;
+  --unassigned: #f4c96b;
+  --hero-1: #1f3550;
+  --hero-2: #16213a;
+  --hero-3: #0f1424;
+
+  --glass: rgba(20, 20, 31, 0.6);
+  --glass-strong: rgba(20, 20, 31, 0.92);
+  --sheet: rgba(16, 16, 26, 0.97);
+  --hairline: rgba(255, 255, 255, 0.07);
+  --blob-1: #12121e;
+  --blob-2: #111a24;
+  --blob-3: #14141c;
+
+  --color-gray-50:  #11111c;
+  --color-gray-100: #1a1a27;
+  --color-gray-200: #252534;
+  --color-gray-300: #383849;
+  --color-gray-400: #858799;
+  --color-gray-500: #9fa1b1;
+  --color-gray-600: #b8bac6;
+  --color-gray-700: #cfd0d9;
+  --color-gray-800: #e2e3ea;
+  --color-gray-900: #eef0f5;
+  --color-green-50:  #142a12;
+  --color-green-100: #1d3d18;
+  --color-green-200: #2a5521;
+}
+
+:root[data-theme="atardecer"] {
+  /* Sunset Orange #ec9246 sobre Midnight Navy #032032 */
+  --background: #032032;
+  --foreground: #f6efe9;
+  --surface: #0a2c41;
+  --primary: #ec9246;
+  --primary-2: #e9b9a0;
+  --primary-foreground: #032032;
+  --income: #7ccaa3;
+  --expense: #f2715e;
+  --unassigned: #e9b9a0;
+  --hero-1: #0f4560;
+  --hero-2: #0a3249;
+  --hero-3: #052436;
+
+  --glass: rgba(10, 44, 65, 0.6);
+  --glass-strong: rgba(10, 44, 65, 0.92);
+  --sheet: rgba(7, 37, 56, 0.97);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --blob-1: #062840;
+  --blob-2: #08304a;
+  --blob-3: #05243a;
+
+  --color-gray-50:  #072a3f;
+  --color-gray-100: #0d3550;
+  --color-gray-200: #154260;
+  --color-gray-300: #245572;
+  --color-gray-400: #7f9cad;
+  --color-gray-500: #9bb2c0;
+  --color-gray-600: #b6c7d1;
+  --color-gray-700: #cfdbe1;
+  --color-gray-800: #e6ebee;
+  --color-gray-900: #f6efe9;
+  --color-amber-50:  #2a2a28;
+  --color-orange-50: #2d2418;
+}
+
+/* Contraste sobre el acento claro: fuera de @layer para ganarle a text-white */
+:root[data-theme="lima"] .bg-primary,
+:root[data-theme="lima"] .bg-primary .text-white,
+:root[data-theme="atardecer"] .bg-primary,
+:root[data-theme="atardecer"] .bg-primary .text-white {
+  color: var(--primary-foreground);
+}
+:root[data-theme="lima"] .bg-primary svg[stroke="white"],
+:root[data-theme="atardecer"] .bg-primary svg[stroke="white"] {
+  stroke: var(--primary-foreground);
 }
 
 /* ── Utilidades de superficie ─────────────────────────────────────────────── */
