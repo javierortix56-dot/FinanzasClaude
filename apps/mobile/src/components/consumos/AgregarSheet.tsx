@@ -38,7 +38,7 @@ export default function AgregarSheet({ open, onClose }: { open: boolean; onClose
 
   return (
     <>
-      <Sheet open={open} onClose={onClose} title="Agregar" bodyClassName="px-5 pb-6 space-y-2.5">
+      <Sheet open={open} onClose={onClose} title="Agregar" bodyClassName="px-5 pb-6 space-y-2.5" desde="fab">
         <Opcion icon={ReceiptText} principal titulo="Registrar gasto"
           texto="Lo que ya gastó: a mano, foto del ticket o captura. Llena un cupo o paga lo planificado."
           onClick={() => { onClose(); setRegistrar(true) }} />

@@ -15,6 +15,7 @@ import AgregarSheet from '@/components/consumos/AgregarSheet'
 import MarcarPagadoHost from '@/components/consumos/MarcarPagado'
 import Toast from '@/components/ui/Toast'
 import Onboarding from '@/components/Onboarding'
+import Celebracion from '@/components/ui/Celebracion'
 import { spring, springPop } from '@/components/ui/motion'
 import { LayoutDashboard, Target, BarChart2, Settings, Plus, type LucideIcon } from 'lucide-react'
 
@@ -114,6 +115,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <MarcarPagadoHost />
       <Toast />
       <Onboarding />
+      <Celebracion />
     </div>
   )
 }

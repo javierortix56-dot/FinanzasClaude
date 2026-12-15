@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Zap, X, Unlink2, Sparkles, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react'
@@ -19,6 +19,7 @@ import { Transaction, Currency } from '@finanzas/core/types'
 import AssignmentGroup, { GroupItem } from './AssignmentGroup'
 import ReassignModal from './ReassignModal'
 import { springSoft, stagger } from '@/components/ui/motion'
+import { celebrar } from '@/components/ui/Celebracion'
 
 export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) => void }) {
   const { transactions, currentMonth } = useTransactionStore()
@@ -114,6 +115,16 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
   const assignedCount      = totalEgresos - realUnassigned
   const progressPercent    = totalEgresos > 0 ? (assignedCount / totalEgresos) * 100 : 0
   const allAssigned        = realUnassigned === 0 && totalEgresos > 0
+
+  // Celebra solo cuando se pasa de "falta asignar" a "todo asignado" en el mismo
+  // mes (no al abrir la pestaña ni al cambiar a un mes que ya estaba completo,
+  // ni cuando cargan los datos del mes: la cantidad de egresos tiene que ser la misma)
+  const previo = useRef({ mes: currentMonth, completo: allAssigned, total: totalEgresos })
+  useEffect(() => {
+    const p = previo.current
+    if (p.mes === currentMonth && p.total === totalEgresos && !p.completo && allAssigned) celebrar('Todo asignado')
+    previo.current = { mes: currentMonth, completo: allAssigned, total: totalEgresos }
+  }, [allAssigned, currentMonth, totalEgresos])
 
   // Auto-asignar: el plan (por fecha: último ingreso cobrado hasta el día del
   // egreso; divide si no alcanza) vive en core y lo comparten mobile y desktop.
@@ -225,6 +236,13 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
       return next
     })
   }
+
+  // Egresos que figuran en un solo grupo (los divididos aparecen en varios y no viajan)
+  const movibles = useMemo(() => {
+    const vistos = new Map<string, number>()
+    groups.forEach((g) => g.items.forEach(({ exp }) => vistos.set(exp.id!, (vistos.get(exp.id!) ?? 0) + 1)))
+    return new Set([...vistos].filter(([, n]) => n === 1).map(([id]) => id))
+  }, [groups])
 
   const unassignedExpenses = groups.get('unassigned')?.items ?? []
   const groupEntries = [
@@ -350,6 +368,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
                   userNames={userNames}
                   settings={s}
                   monedaBase={base}
+                  movibles={movibles}
                 />
               </motion.div>
             )

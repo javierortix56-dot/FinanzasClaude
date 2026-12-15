@@ -1,7 +1,7 @@
 'use client'
 
 import * as Dialog from '@radix-ui/react-dialog'
-import { AnimatePresence, motion, useDragControls, type PanInfo } from 'motion/react'
+import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInfo } from 'motion/react'
 import { X } from 'lucide-react'
 import { springSoft } from './motion'
 import { useBackClose } from '@/lib/backClose'
@@ -21,6 +21,8 @@ interface Props {
   /** Clases del contenedor scrolleable */
   bodyClassName?: string
   zIndex?: number
+  /** 'fab': la hoja nace del botón "+" de la barra (crece desde él con su color) */
+  desde?: 'fab'
 }
 
 /**
@@ -30,9 +32,11 @@ interface Props {
  */
 export default function Sheet({
   open, onClose, title, subtitle, hideTitle, headerContent, footer, children,
-  bodyClassName = 'px-5 pb-6 space-y-4', zIndex = 50,
+  bodyClassName = 'px-5 pb-6 space-y-4', zIndex = 50, desde,
 }: Props) {
   const controls = useDragControls()
+  const reduce = useReducedMotion()
+  const fab = desde === 'fab' && !reduce
   useBackClose(open, onClose)
 
   function handleDragEnd(_: unknown, info: PanInfo) {
@@ -57,11 +61,12 @@ export default function Sheet({
             <Dialog.Content asChild forceMount aria-describedby={undefined}>
               <motion.div
                 className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-[390px] sheet-surface rounded-t-[28px] outline-none flex flex-col max-h-[92dvh]"
-                style={{ zIndex }}
-                initial={{ y: '100%' }}
-                animate={{ y: 0 }}
-                exit={{ y: '100%' }}
-                transition={springSoft}
+                // Desde el "+": crece desde el centro de la barra inferior en lugar de subir desde el borde
+                style={fab ? { zIndex, transformOrigin: '50% calc(100% - 41px - env(safe-area-inset-bottom))' } : { zIndex }}
+                initial={fab ? { scale: 0.14, opacity: 0, borderRadius: '60px 60px 60px 60px' } : { y: '100%' }}
+                animate={fab ? { scale: 1, opacity: 1, borderRadius: '28px 28px 0px 0px' } : { y: 0 }}
+                exit={fab ? { scale: 0.14, opacity: 0, transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } } : { y: '100%' }}
+                transition={fab ? { type: 'spring', stiffness: 340, damping: 30, opacity: { duration: 0.12 } } : springSoft}
                 drag="y"
                 dragControls={controls}
                 dragListener={false}
@@ -69,6 +74,17 @@ export default function Sheet({
                 dragElastic={{ top: 0, bottom: 0.7 }}
                 onDragEnd={handleDragEnd}
               >
+                {/* Color del "+" que se desvanece mientras crece: el botón se convierte en la hoja */}
+                {fab && (
+                  <motion.div
+                    aria-hidden
+                    className="absolute inset-0 bg-primary pointer-events-none z-10 rounded-[inherit]"
+                    initial={{ opacity: 1 }}
+                    animate={{ opacity: 0 }}
+                    exit={{ opacity: 1, transition: { duration: 0.15 } }}
+                    transition={{ duration: 0.32, delay: 0.1 }}
+                  />
+                )}
                 {/* Header: zona de arrastre */}
                 <div
                   className="flex-shrink-0 px-5 pt-2.5 pb-3 touch-none cursor-grab active:cursor-grabbing"

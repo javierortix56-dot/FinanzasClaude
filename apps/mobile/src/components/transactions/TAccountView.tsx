@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
 import { Check, TrendingUp, TrendingDown, Trash2 } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { esCupo } from '@finanzas/core/lib/modoGasto'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { Money } from '@/components/ui/AnimatedNumber'
+import DrawnCheck from '@/components/ui/DrawnCheck'
 import { springPop, stagger, pulse } from '@/components/ui/motion'
 import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { deleteTransactionsWithUndo } from '@/lib/undo'
@@ -54,18 +55,22 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
   const iconScale    = useTransform(x, [-SWIPE_THRESHOLD * 1.4, -SWIPE_THRESHOLD, 0, SWIPE_THRESHOLD, SWIPE_THRESHOLD * 1.4], [1.15, 1, 0.6, 1, 1.15])
   const dragged = useRef(false)
   const armed = useRef(false)
+  // Al cruzar el umbral el ícono "salta": indica que al soltar se ejecuta la acción
+  const [listo, setListo] = useState(false)
 
   function handleDrag(_: unknown, info: PanInfo) {
     dragged.current = true
     const past = Math.abs(info.offset.x) > SWIPE_THRESHOLD
     if (past !== armed.current) {
       armed.current = past
+      setListo(past)
       if (past) haptic('light')
     }
   }
 
   function handleDragEnd(_: unknown, info: PanInfo) {
     armed.current = false
+    setListo(false)
     // El click que sigue al soltar no debe abrir el editor
     setTimeout(() => { dragged.current = false }, 0)
     if (info.offset.x > SWIPE_THRESHOLD) {
@@ -89,16 +94,24 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       <motion.div
         aria-hidden
         style={{ opacity: rightOpacity }}
-        className="absolute inset-0 bg-emerald-500 flex items-center pl-3 text-white"
+        className="absolute inset-0 bg-emerald-500 flex items-center gap-1.5 pl-3 text-white"
       >
-        <motion.span style={{ scale: iconScale }} className="inline-flex"><Check size={18} strokeWidth={3} /></motion.span>
+        <motion.span style={{ scale: iconScale }} className="inline-flex">
+          <motion.span animate={{ scale: listo ? 1.3 : 1, rotate: listo ? -8 : 0 }} transition={springPop} className="inline-flex"><Check size={18} strokeWidth={3} /></motion.span>
+        </motion.span>
+        <motion.span animate={{ opacity: listo ? 1 : 0.7, x: listo ? 2 : 0 }} transition={springPop} className="text-[11px] font-bold">
+          {cupo ? 'Registrar' : tx.ejecutado ? 'Pendiente' : 'Pagado'}
+        </motion.span>
       </motion.div>
       <motion.div
         aria-hidden
         style={{ opacity: leftOpacity }}
-        className="absolute inset-0 bg-rose-500 flex items-center justify-end pr-3 text-white"
+        className="absolute inset-0 bg-rose-500 flex items-center justify-end gap-1.5 pr-3 text-white"
       >
-        <motion.span style={{ scale: iconScale }} className="inline-flex"><Trash2 size={17} /></motion.span>
+        <motion.span animate={{ opacity: listo ? 1 : 0.7, x: listo ? -2 : 0 }} transition={springPop} className="text-[11px] font-bold">Borrar</motion.span>
+        <motion.span style={{ scale: iconScale }} className="inline-flex">
+          <motion.span animate={{ scale: listo ? 1.3 : 1, rotate: listo ? 8 : 0 }} transition={springPop} className="inline-flex"><Trash2 size={17} /></motion.span>
+        </motion.span>
       </motion.div>
 
     <motion.div
@@ -120,8 +133,8 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
     >
 
       <div className="flex items-center justify-between gap-1 min-w-0">
-        <p className={`text-[13px] font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0 ${tx.ejecutado ? 'line-through' : ''}`}>
-          {tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}
+        <p className="text-[13px] font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0">
+          <span className="tachable" data-on={!!tx.ejecutado}>{tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}</span>
         </p>
         <button
           type="button"
@@ -134,19 +147,13 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
             <span className="h-4 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center">cupo</span>
           ) : (
           <motion.span
-            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center border-[1.5px] ${
+            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center border-[1.5px] transition-colors duration-200 ${
               tx.ejecutado ? 'bg-primary border-primary' : 'border-gray-400'
             }`}
             animate={{ scale: tx.ejecutado ? [1, 1.25, 1] : 1 }}
             transition={pulse}
           >
-            <AnimatePresence>
-              {tx.ejecutado && (
-                <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={springPop} className="inline-flex">
-                  <Check size={10} strokeWidth={3.5} className="text-white" />
-                </motion.span>
-              )}
-            </AnimatePresence>
+            <DrawnCheck on={!!tx.ejecutado} size={10} strokeWidth={3.5} />
           </motion.span>
           )}
         </button>
@@ -154,8 +161,8 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
 
       <p className={`text-[14px] font-semibold tabular-nums truncate mt-0.5 leading-tight ${
         isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-gray-900'
-      } ${blur} ${tx.ejecutado ? 'line-through' : ''}`}>
-        {formatAmount(montoBase, monedaBase)}
+      } ${blur}`}>
+        <span className="tachable" data-on={!!tx.ejecutado}>{formatAmount(montoBase, monedaBase)}</span>
       </p>
 
       <div className="flex items-center justify-between flex-wrap mt-0.5 gap-x-1.5 min-w-0">

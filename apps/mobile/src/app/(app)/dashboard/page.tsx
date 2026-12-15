@@ -12,6 +12,8 @@ import { toBase, txToBase } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { Currency } from '@finanzas/core/types'
 import { Money } from '@/components/ui/AnimatedNumber'
+import RollingMoney from '@/components/ui/RollingMoney'
+import MonthTransition from '@/components/ui/MonthTransition'
 import Segmented from '@/components/ui/Segmented'
 import { MonthSwitcher, PrivacyToggle } from '@/components/ui/PageHeader'
 import { easeOut } from '@/components/ui/motion'
@@ -86,7 +88,7 @@ export default function DashboardPage() {
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
             className="leading-tight font-bold tracking-[-0.03em] text-gray-900 tabular-nums truncate"
           >
-            <Money value={balance} currency={base} />
+            <RollingMoney value={balance} currency={base} />
           </motion.p>
           <p className="text-[14px] font-medium text-gray-500 whitespace-nowrap tabular-nums">
             ≈ <Money value={balanceUSD} currency="USD" />
@@ -109,11 +111,12 @@ export default function DashboardPage() {
         <div className="mt-2 flex items-center gap-2.5">
           <div className="flex-1 h-1 rounded-full bg-gray-500/15 overflow-hidden">
             <motion.div
-              className="h-full rounded-full"
-              style={{ background: pctColor }}
+              className="h-full rounded-full transition-colors duration-500"
+              style={{ backgroundColor: pctColor }}
               initial={{ width: 0 }}
               animate={{ width: `${pctGastado}%` }}
-              transition={{ type: 'spring', stiffness: 120, damping: 22 }}
+              // Resorte con un poco de rebote; el color cambia suave al cruzar 70 % y 90 %
+              transition={{ type: 'spring', stiffness: 140, damping: 13 }}
             />
           </div>
           <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap" style={{ color: pctColor }}>
@@ -211,10 +214,12 @@ export default function DashboardPage() {
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="flex-1 min-h-0 overflow-hidden flex flex-col"
           >
-            {mainTab === 'movimientos'
-              ? <TAccountView search={search} onScrollY={handleListScroll} />
-              : <AssignmentTab onScrollY={handleListScroll} />
-            }
+            <MonthTransition month={currentMonth}>
+              {mainTab === 'movimientos'
+                ? <TAccountView search={search} onScrollY={handleListScroll} />
+                : <AssignmentTab onScrollY={handleListScroll} />
+              }
+            </MonthTransition>
           </motion.div>
         </AnimatePresence>
       </section>
