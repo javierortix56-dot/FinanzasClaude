@@ -245,27 +245,26 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     <div className="flex-1 flex flex-col overflow-hidden">
 
       {/* ── Header — hero card ── */}
-      <div className="px-3 pt-1 pb-2 flex-shrink-0">
-        <div className="relative rounded-[22px] overflow-hidden px-3.5 py-3 bg-brand shadow-soft text-white">
-          <div className="absolute -top-8 -right-8 w-24 h-24 bg-white/15 rounded-full blur-2xl" />
+      <div className="px-4 pt-1 pb-2 flex-shrink-0">
+        <div className="relative pb-3 border-b border-hairline">
 
           {/* Fila 1: número · badge · spacer · botón auto-asignar */}
           <div className="relative flex items-center gap-2 mb-2.5">
-            <p className="text-xl font-bold tabular-nums leading-none flex-shrink-0">
+            <p className="text-xl font-bold tabular-nums leading-none flex-shrink-0 text-gray-900">
               {assignedCount}
-              <span className="text-white/50 text-sm font-semibold">/{totalEgresos}</span>
+              <span className="text-gray-400 text-sm font-semibold">/{totalEgresos}</span>
             </p>
 
             <AnimatePresence mode="wait" initial={false}>
               {allAssigned ? (
-                <motion.div key="ok" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/20">
-                  <CheckCircle2 size={11} className="text-emerald-200 flex-shrink-0" />
-                  <span className="text-[11px] text-emerald-100 font-semibold whitespace-nowrap">Todo asignado</span>
+                <motion.div key="ok" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10">
+                  <CheckCircle2 size={11} className="text-emerald-600 flex-shrink-0" />
+                  <span className="text-[11px] text-emerald-700 font-semibold whitespace-nowrap">Todo asignado</span>
                 </motion.div>
               ) : unassignedExpenses.length > 0 ? (
-                <motion.div key="pending" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20">
-                  <AlertCircle size={11} className="text-amber-200 flex-shrink-0" />
-                  <span className="text-[11px] text-amber-100 font-semibold whitespace-nowrap">{unassignedExpenses.length} sin asignar</span>
+                <motion.div key="pending" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10">
+                  <AlertCircle size={11} className="text-amber-600 flex-shrink-0" />
+                  <span className="text-[11px] text-amber-700 font-semibold whitespace-nowrap">{unassignedExpenses.length} sin asignar</span>
                 </motion.div>
               ) : null}
             </AnimatePresence>
@@ -276,7 +275,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
               whileTap={{ scale: 0.94 }}
               onClick={autoAssign}
               disabled={autoLoading || unassignedExpenses.length === 0 || ingresos.length === 0}
-              className="flex items-center gap-1 px-3 h-8 rounded-full bg-white text-primary text-[11px] font-bold shadow-sm disabled:opacity-40 whitespace-nowrap flex-shrink-0"
+              className="flex items-center gap-1 px-3.5 h-9 rounded-full bg-primary text-white text-[12px] font-bold disabled:opacity-40 whitespace-nowrap flex-shrink-0"
             >
               {autoLoading
                 ? <><Sparkles size={12} className="animate-pulse" /> Asignando…</>
@@ -287,7 +286,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
 
           {/* Fila 2: barra de progreso · % · desasignar */}
           <div className="relative flex items-center gap-2">
-            <div className="flex-1 min-w-0 h-1.5 bg-white/20 rounded-full overflow-hidden">
+            <div className="flex-1 min-w-0 h-1.5 bg-gray-500/15 rounded-full overflow-hidden">
               <motion.div
                 className="h-full rounded-full"
                 style={{ background: barGradient }}
@@ -296,7 +295,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
                 transition={{ type: 'spring', stiffness: 120, damping: 22 }}
               />
             </div>
-            <span className="text-[11px] text-white/75 font-semibold tabular-nums flex-shrink-0">
+            <span className="text-[11px] text-gray-500 font-semibold tabular-nums flex-shrink-0">
               {Math.round(progressPercent)}%
             </span>
             {assignedCount > 0 && (
@@ -304,7 +303,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
                 whileTap={{ scale: 0.94 }}
                 onClick={desassignAll}
                 disabled={unassignLoading}
-                className="hit-44 flex items-center gap-1 px-2.5 h-6 rounded-full text-[11px] font-semibold transition-colors flex-shrink-0 whitespace-nowrap bg-white/15 text-white/90"
+                className="hit-44 flex items-center gap-1 px-2.5 h-6 rounded-full text-[11px] font-semibold transition-colors flex-shrink-0 whitespace-nowrap bg-gray-500/10 text-gray-600"
               >
                 <Unlink2 size={10} />
                 Desasignar todo

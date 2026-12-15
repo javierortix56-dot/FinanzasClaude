@@ -72,18 +72,18 @@ export default function AssignmentGroup({
   const blur = hideAmounts ? 'blur-sm select-none' : ''
 
   return (
-    <div className={`mx-3 mb-2 rounded-[20px] overflow-hidden transition-shadow ${
+    <div className={`mx-4 overflow-hidden ${
       isUnassigned
-        ? 'bg-amber-500/[0.07] ring-1 ring-amber-500/25'
-        : 'bg-surface/75 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_6px_18px_-10px_rgba(0,0,0,0.12)]'
-    } ${isExpanded ? 'shadow-soft' : ''}`}>
+        ? 'mb-3 rounded-2xl bg-amber-500/[0.07]'
+        : 'border-b border-hairline'
+    }`}>
 
       {/* ── Card header ── */}
       <div
         role="button"
         tabIndex={0}
         aria-expanded={isExpanded}
-        className="px-3.5 pt-2.5 pb-2.5 cursor-pointer select-none"
+        className={`${isUnassigned ? 'px-3.5' : 'px-0.5'} pt-3 pb-3 cursor-pointer select-none`}
         onClick={onToggleExpand}
         onKeyDown={(e) => { if (e.key === 'Enter') onToggleExpand() }}
       >
@@ -109,10 +109,10 @@ export default function AssignmentGroup({
                 </p>
               </>
             ) : isUnassigned ? (
-              <p className="text-sm font-bold text-amber-600">Sin asignar</p>
+              <p className="text-[15px] font-bold text-amber-700">Sin asignar</p>
             ) : (
               <>
-                <p className="text-[13px] font-semibold text-gray-900 truncate leading-tight">
+                <p className="text-[14px] font-semibold text-gray-900 truncate leading-tight">
                   {income!.descripcion || getCatFromSettings(income!.categoria, settings)?.nombre || income!.categoria}
                 </p>
                 <p className="text-[11px] text-gray-400 mt-0.5">
@@ -180,7 +180,7 @@ export default function AssignmentGroup({
 
       {/* ── Expense list ── */}
       <Collapse open={isExpanded}>
-        <div className="border-t border-hairline px-1.5 py-1.5 space-y-0.5">
+        <div className="border-t border-hairline px-0 py-1 space-y-0.5">
           {items.length === 0 ? (
             <p className="text-xs text-gray-400 px-3 py-2 italic">
               Ningún egreso asignado aún
