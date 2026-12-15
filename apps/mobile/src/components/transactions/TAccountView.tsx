@@ -158,8 +158,8 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
         {formatAmount(montoBase, monedaBase)}
       </p>
 
-      <div className="flex items-center justify-between mt-0.5 gap-1 min-w-0">
-        <span className="text-[10px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
+      <div className="flex items-center justify-between flex-wrap mt-0.5 gap-x-1.5 min-w-0">
+        <span className="text-[11px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
           <span style={{ color: dotColor }} className="inline-flex"><CategoryIcon cat={cat} size={10} /></span>
           {vencido ? <span className="font-semibold text-rose-500">Vencido {dateStr}</span> : dateStr}
         </span>
