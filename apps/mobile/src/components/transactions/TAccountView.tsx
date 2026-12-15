@@ -2,13 +2,13 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
-import { Check, TrendingUp, TrendingDown, Trash2 } from 'lucide-react'
+import { Check, TrendingUp, TrendingDown, Trash2, AlertCircle } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { Transaction, Currency, Settings } from '@finanzas/core/types'
-import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, formatAmount, formatEntero, fechaCorta } from '@finanzas/core/lib/constants'
 import { pagoVencido } from '@finanzas/core/lib/pagosMes'
 import { txToBase } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
@@ -129,17 +129,17 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       onDragEnd={handleDragEnd}
       style={{ x }}
       whileTap={{ scale: 0.98 }}
-      className="relative w-full min-w-0 text-left pl-7 pr-1 py-2 bg-background transition-colors overflow-hidden cursor-pointer"
+      className="relative w-full min-w-0 text-left pl-6 pr-1 py-1.5 bg-background transition-colors overflow-hidden cursor-pointer"
     >
 
       <div className="flex items-center justify-between gap-1 min-w-0">
-        <p className="text-[13px] font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0">
+        <p className="text-[12.5px] font-semibold text-gray-900 line-clamp-2 break-words leading-tight flex-1 min-w-0">
           <span className="tachable" data-on={!!tx.ejecutado}>{tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}</span>
         </p>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); haptic('light'); alternarEjecutado(tx, settings ?? DEFAULT_SETTINGS) }}
-          className={`hit-44 p-1 flex-shrink-0 inline-flex ${cupo ? '-m-1' : 'absolute left-0.5 top-2'}`}
+          className={`hit-44 p-1 flex-shrink-0 inline-flex ${cupo ? '-m-1' : 'absolute left-0 top-1.5'}`}
           title={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
           aria-label={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
         >
@@ -147,48 +147,54 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
             <span className="h-4 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center">cupo</span>
           ) : (
           <motion.span
-            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center border-[1.5px] transition-colors duration-200 ${
+            className={`w-4 h-4 rounded-full flex items-center justify-center border-[1.5px] transition-colors duration-200 ${
               tx.ejecutado ? 'bg-primary border-primary' : 'border-gray-400'
             }`}
             animate={{ scale: tx.ejecutado ? [1, 1.25, 1] : 1 }}
             transition={pulse}
           >
-            <DrawnCheck on={!!tx.ejecutado} size={10} strokeWidth={3.5} />
+            <DrawnCheck on={!!tx.ejecutado} size={9} strokeWidth={3.5} />
           </motion.span>
           )}
         </button>
+        {/* Monto en la moneda base, sin el código: ya lo indica el total de la columna */}
+        <p className={`text-[12.5px] font-semibold tabular-nums leading-tight flex-shrink-0 ${
+          isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-gray-900'
+        } ${blur}`}>
+          <span className="tachable" data-on={!!tx.ejecutado}>{formatEntero(montoBase)}</span>
+        </p>
       </div>
 
-      <p className={`text-[14px] font-semibold tabular-nums truncate mt-0.5 leading-tight ${
-        isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-gray-900'
-      } ${blur}`}>
-        <span className="tachable" data-on={!!tx.ejecutado}>{formatAmount(montoBase, monedaBase)}</span>
-      </p>
 
       <div className="flex items-center justify-between flex-wrap mt-0.5 gap-x-1.5 min-w-0">
-        <span className="text-[11px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
-          <span style={{ color: dotColor }} className="inline-flex"><CategoryIcon cat={cat} size={10} /></span>
-          {vencido ? <span className="font-semibold text-rose-500">Vencido {dateStr}</span> : dateStr}
+        <span className="text-[10.5px] text-gray-400 truncate min-w-0 inline-flex items-center gap-1">
+          {/* Vencido: ícono de alerta y fecha en rojo, para que entre junto a la asignación */}
+          {vencido
+            ? <span className="font-semibold text-rose-500 inline-flex items-center gap-1" title={`Vencido ${dateStr}`} aria-label={`Vencido ${dateStr}`}><AlertCircle size={10} strokeWidth={2.5} className="flex-shrink-0" />{dateStr}</span>
+            : <><span style={{ color: dotColor }} className="inline-flex flex-shrink-0"><CategoryIcon cat={cat} size={10} /></span>{dateStr}</>}
         </span>
-        {tx.moneda !== monedaBase ? (
-          <span className={`text-[10px] text-gray-400 tabular-nums truncate ${blur}`}>
+        {/* Movimiento en otra moneda: monto original y tipo de cambio aplicado; si no entra, baja de renglón */}
+        {tx.moneda !== monedaBase && (
+          <span className={`text-[10.5px] text-gray-400 tabular-nums whitespace-nowrap ${blur}`}>
             {formatAmount(tx.monto, tx.moneda)}
+            {tx.monto ? <span className="opacity-80"> × {formatTasa(Math.abs(montoBase / tx.monto))}</span> : null}
           </span>
-        ) : tx.tipo === 'egreso' && (
+        )}
+        {tx.tipo === 'egreso' && (
           linkedLabel
-            ? <span className={`text-[10px] font-semibold truncate max-w-[60%] ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</span>
-            : <span className="text-[10px] font-semibold text-amber-500 flex-shrink-0">Sin asignar</span>
+            ? <span className={`text-[10.5px] font-semibold truncate max-w-[60%] ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</span>
+            : <span className="text-[10.5px] font-semibold text-amber-500 flex-shrink-0">Sin asignar</span>
         )}
       </div>
-      {tx.moneda !== monedaBase && tx.tipo === 'egreso' && (
-        linkedLabel
-          ? <p className={`text-[10px] font-semibold truncate mt-0.5 ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</p>
-          : <p className="text-[10px] font-semibold text-amber-500 mt-0.5">Sin asignar</p>
-      )}
     </motion.div>
     </motion.div>
   )
 })
+
+/** Tipo de cambio: entero si es grande (1.450), con decimales si es chico (0,32) */
+function formatTasa(n: number): string {
+  return new Intl.NumberFormat('es-AR', { maximumFractionDigits: n >= 100 ? 0 : n >= 1 ? 2 : 4 }).format(n)
+}
 
 function SkeletonRows() {
   return (
@@ -325,7 +331,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
         }
       </Column>
 
-      <div className="w-0.5 bg-gray-900 flex-shrink-0" />
+      <div className="w-px bg-gray-900/15 flex-shrink-0" />
 
       <Column
         tipo="egreso"
@@ -363,7 +369,7 @@ function Column({ tipo, count, total, base, onScrollY, children }: {
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
       {/* Encabezado con total, separado de las filas por una línea fina */}
-      <div className="px-2 pt-0.5 pb-1.5 flex-shrink-0 border-b-2 border-gray-900">
+      <div className="px-2 pt-0.5 pb-1.5 flex-shrink-0 border-b border-gray-900/15">
         <div className="flex items-center gap-1.5">
           <p className={`text-[13px] font-bold ${isIngreso ? 'text-emerald-600' : 'text-gray-900'}`}>
             {isIngreso ? 'Ingresos' : 'Egresos'} <span className="font-medium text-gray-400">· {count}</span>
