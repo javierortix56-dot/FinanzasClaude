@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import HistoricoTab from '@/components/analisis/HistoricoTab'
 import ResumenesTab from '@/components/resumenes/ResumenesTab'
+import MonthTransition from '@/components/ui/MonthTransition'
 import PageHeader, { MonthSwitcher } from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
 import { usePestana } from '@/lib/pestana'
@@ -60,7 +61,9 @@ export default function AnalisisPage() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="h-full"
           >
-            {tab === 'historico' ? <HistoricoTab /> : <ResumenesTab />}
+            <MonthTransition month={currentMonth} className="h-full">
+              {tab === 'historico' ? <HistoricoTab /> : <ResumenesTab />}
+            </MonthTransition>
           </motion.div>
         </AnimatePresence>
       </div>

@@ -12,6 +12,8 @@ import { toBase, txToBase } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { Currency } from '@finanzas/core/types'
 import { Money } from '@/components/ui/AnimatedNumber'
+import RollingMoney from '@/components/ui/RollingMoney'
+import MonthTransition from '@/components/ui/MonthTransition'
 import Segmented from '@/components/ui/Segmented'
 import { MonthSwitcher, PrivacyToggle } from '@/components/ui/PageHeader'
 import { easeOut } from '@/components/ui/motion'
@@ -30,6 +32,7 @@ export default function DashboardPage() {
 
   const [mainTab, setMainTab] = usePestana<MainTab>('resumen', MAIN_TABS, 'movimientos')
   const [search, setSearch]   = useState('')
+  const [buscando, setBuscando] = useState(false)
   // Hero compacto cuando se desplaza la lista (con histéresis para no "temblar")
   const [compact, setCompact] = useState(false)
   function handleListScroll(y: number) {
@@ -51,7 +54,7 @@ export default function DashboardPage() {
   const balance    = totalIngresos - totalEgresos
   const balanceUSD = toBase(balance, base, 'USD', s, currentMonth)
   const pctGastado = totalIngresos > 0 ? Math.min((totalEgresos / totalIngresos) * 100, 100) : 0
-  const pctColor   = pctGastado >= 90 ? '#e3a493' : pctGastado >= 70 ? '#d9b97a' : '#a8c6a0'
+  const pctColor   = pctGastado >= 90 ? 'var(--expense)' : pctGastado >= 70 ? 'var(--unassigned)' : 'var(--income)'
 
   return (
     <div className="flex flex-col h-full">
@@ -67,72 +70,65 @@ export default function DashboardPage() {
         <PrivacyToggle />
       </header>
 
-      {/* ── Hero: balance del mes ── */}
+      {/* ── Balance del mes: número grande sobre el fondo, sin tarjeta ── */}
       <motion.section
-        initial={{ opacity: 0, y: 12, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
         transition={easeOut}
         layout
-        className="relative mx-4 mb-2.5 rounded-[22px] bg-brand text-white px-4 pt-2.5 pb-3 shadow-lift overflow-hidden flex-shrink-0"
+        className="relative px-5 pb-2 flex-shrink-0"
         onClick={() => { if (compact) setCompact(false) }}
       >
-        {/* Brillo decorativo sutil */}
-        <div className="absolute -top-16 -right-10 w-40 h-40 rounded-full bg-white/[0.07] blur-2xl pointer-events-none" />
+        <p className="text-[13px] text-gray-500">Balance del mes</p>
 
-        <div className="relative flex items-center justify-between">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/70">Balance del mes</p>
-          <p className="text-[10px] font-medium text-white/60 tabular-nums">
-            US$1 = ARS {s.tipoCambio.ARS_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })} · COP {s.tipoCambio.COP_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-          </p>
-        </div>
-
-        <div className="relative flex items-baseline gap-2 mt-0.5 min-w-0">
+        <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
           <motion.p
             layout="position"
-            animate={{ fontSize: compact ? '22px' : '27px' }}
+            animate={{ fontSize: compact ? '24px' : '36px' }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="leading-tight font-bold tracking-tight truncate"
+            className="leading-tight font-bold tracking-[-0.03em] text-gray-900 tabular-nums truncate"
           >
-            <Money value={balance} currency={base} />
+            <RollingMoney value={balance} currency={base} />
           </motion.p>
-          <p className="text-[11px] font-medium text-white/70 whitespace-nowrap">
+          <p className="text-[14px] font-medium text-gray-500 whitespace-nowrap tabular-nums">
             ≈ <Money value={balanceUSD} currency="USD" />
           </p>
         </div>
 
         <Collapse open={!compact}>
-        {/* Ingresos y egresos: dos columnas livianas, sin cápsulas */}
-        <div className="relative grid grid-cols-2 gap-3 mt-1.5 min-w-0">
-          <div className="min-w-0">
-            <p className="text-[10px] text-white/60 leading-none flex items-center gap-1">
-              <ArrowUpRight size={11} className="text-emerald-300" /> Ingresos
-            </p>
-            <p className="text-[13px] font-semibold tabular-nums truncate mt-0.5"><Money value={totalIngresos} currency={base} /></p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] text-white/60 leading-none flex items-center gap-1">
-              <ArrowDownRight size={11} className="text-rose-300" /> Egresos
-            </p>
-            <p className="text-[13px] font-semibold tabular-nums truncate mt-0.5"><Money value={totalEgresos} currency={base} /></p>
-          </div>
-        </div>
+        {/* Ingresos y egresos en una línea */}
+        <p className="text-[13px] text-gray-500 mt-1 flex items-center gap-x-1.5 flex-wrap tabular-nums min-w-0">
+          <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+            <ArrowUpRight size={13} className="text-emerald-600" /> Ingresos <span className="font-semibold text-gray-700"><Money value={totalIngresos} currency={base} /></span>
+          </span>
+          <span aria-hidden>·</span>
+          <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+            <ArrowDownRight size={13} className="text-rose-500" /> Egresos <span className="font-semibold text-gray-700"><Money value={totalEgresos} currency={base} /></span>
+          </span>
+        </p>
 
-        {/* % del ingreso gastado + tipos de cambio */}
-        <div className="relative mt-2 flex items-center gap-2.5">
-          <div className="flex-1 h-1 rounded-full bg-white/15 overflow-hidden">
+        {/* % del ingreso gastado */}
+        <div className="mt-2 flex items-center gap-2.5">
+          <div className="flex-1 h-1 rounded-full bg-gray-500/15 overflow-hidden">
             <motion.div
-              className="h-full rounded-full"
-              style={{ background: pctColor }}
+              className="h-full rounded-full transition-colors duration-500"
+              style={{ backgroundColor: pctColor }}
               initial={{ width: 0 }}
               animate={{ width: `${pctGastado}%` }}
-              transition={{ type: 'spring', stiffness: 120, damping: 22 }}
+              // Resorte con un poco de rebote; el color cambia suave al cruzar 70 % y 90 %
+              transition={{ type: 'spring', stiffness: 140, damping: 13 }}
             />
           </div>
-          <span className="text-[10px] font-semibold text-white/80 tabular-nums whitespace-nowrap">
+          <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap" style={{ color: pctColor }}>
             {totalIngresos > 0 ? `${Math.round(pctGastado)}% gastado` : 'Sin ingresos'}
           </span>
         </div>
         </Collapse>
+
+        {/* Tipos de cambio */}
+        <p className="text-[12px] text-gray-500 tabular-nums mt-1.5">
+          US$1 = ARS {s.tipoCambio.ARS_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })} · COP {s.tipoCambio.COP_USD.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+        </p>
       </motion.section>
 
       {/* Aviso de cierre del mes anterior (solo los primeros días) */}
@@ -140,22 +136,39 @@ export default function DashboardPage() {
         <AvisoCierre />
       </Collapse>
 
-      {/* ── Contenedor glass: tabs + contenido ── */}
-      <section className="flex-1 min-h-0 glass rounded-t-[28px] border-b-0 overflow-hidden flex flex-col">
-        <div className="px-3 pt-2.5 pb-1.5 flex-shrink-0 space-y-1.5">
-          <Segmented
-            id="dashboard-tab"
-            size="sm"
-            value={mainTab}
-            onChange={(t) => { setMainTab(t); setCompact(false) }}
-            options={[
-              { value: 'movimientos', label: 'Movimientos' },
-              { value: 'asignacion',  label: 'Asignación'  },
-            ]}
-          />
-
-          <AnimatePresence initial={false}>
+      {/* ── Pestañas + contenido, sobre el fondo plano ── */}
+      <section className="flex-1 min-h-0 overflow-hidden flex flex-col">
+        <div className="px-4 pt-2 pb-1.5 flex-shrink-0 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <Segmented
+              id="dashboard-tab"
+              size="md"
+              className="flex-1"
+              value={mainTab}
+              onChange={(t) => { setMainTab(t); setCompact(false) }}
+              options={[
+                { value: 'movimientos', label: 'Movimientos' },
+                { value: 'asignacion',  label: 'Asignación'  },
+              ]}
+            />
+            {/* Búsqueda discreta: un ícono que despliega el campo */}
             {mainTab === 'movimientos' && (
+              <button
+                type="button"
+                onClick={() => { if (buscando) setSearch(''); setBuscando(!buscando) }}
+                className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 transition-colors ${
+                  buscando || search ? 'bg-primary/10 text-primary' : 'text-gray-500 hover:bg-gray-500/10'
+                }`}
+                aria-label={buscando ? 'Cerrar búsqueda' : 'Buscar movimientos'}
+                aria-expanded={buscando}
+              >
+                {buscando ? <X size={18} /> : <Search size={18} />}
+              </button>
+            )}
+          </div>
+
+          <AnimatePresence>
+            {mainTab === 'movimientos' && (buscando || search) && (
               <motion.div
                 key="search"
                 initial={{ height: 0, opacity: 0 }}
@@ -164,13 +177,14 @@ export default function DashboardPage() {
                 transition={{ duration: 0.22 }}
                 className="overflow-hidden"
               >
-                <label className="flex items-center gap-2 h-8 rounded-xl bg-gray-500/[0.07] px-3 focus-within:ring-2 focus-within:ring-primary/25 focus-within:bg-surface transition-all">
+                <label className="flex items-center gap-2 h-8 border-b border-hairline px-1 focus-within:border-primary/40 transition-colors">
                   <Search size={14} className="text-gray-400 flex-shrink-0" />
                   <input
+                    autoFocus
                     placeholder="Buscar movimientos"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="flex-1 min-w-0 bg-transparent text-xs outline-none text-gray-900 placeholder:text-gray-400"
+                    className="flex-1 min-w-0 bg-transparent text-sm outline-none text-gray-900 placeholder:text-gray-400"
                   />
                   <AnimatePresence>
                     {search && (
@@ -200,10 +214,12 @@ export default function DashboardPage() {
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="flex-1 min-h-0 overflow-hidden flex flex-col"
           >
-            {mainTab === 'movimientos'
-              ? <TAccountView search={search} onScrollY={handleListScroll} />
-              : <AssignmentTab onScrollY={handleListScroll} />
-            }
+            <MonthTransition month={currentMonth}>
+              {mainTab === 'movimientos'
+                ? <TAccountView search={search} onScrollY={handleListScroll} />
+                : <AssignmentTab onScrollY={handleListScroll} />
+              }
+            </MonthTransition>
           </motion.div>
         </AnimatePresence>
       </section>

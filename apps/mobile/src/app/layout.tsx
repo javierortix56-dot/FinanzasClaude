@@ -3,7 +3,6 @@ import { GeistSans } from 'geist/font/sans'
 import { GeistMono } from 'geist/font/mono'
 import AuthProvider from '@/components/AuthProvider'
 import ServiceWorkerRegistrar from '@/components/ServiceWorkerRegistrar'
-import AmbientBackground from '@/components/ui/AmbientBackground'
 import { THEME_BOOT_SCRIPT } from '@/lib/theme'
 import { APPLE_TOUCH_ICON_DATA_URI } from '@/lib/icon-data'
 import './globals.css'
@@ -47,7 +46,6 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body className="min-h-full">
-        <AmbientBackground />
         <AuthProvider>{children}</AuthProvider>
         <ServiceWorkerRegistrar />
       </body>

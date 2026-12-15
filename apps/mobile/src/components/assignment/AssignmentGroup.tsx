@@ -1,6 +1,7 @@
 'use client'
 
-import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useRef } from 'react'
+import { AnimatePresence, motion, useAnimate } from 'motion/react'
 import { ChevronDown, Unlink, Check, Split, CreditCard } from 'lucide-react'
 import { Transaction, Settings, Currency, Tarjeta } from '@finanzas/core/types'
 import { getCatFromSettings, formatAmount, fechaCorta } from '@finanzas/core/lib/constants'
@@ -11,6 +12,7 @@ import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { haptic } from '@/lib/haptics'
 import Collapse from '@/components/ui/Collapse'
 import ProgressBar from '@/components/ui/ProgressBar'
+import DrawnCheck from '@/components/ui/DrawnCheck'
 import { spring, springPop, pulse } from '@/components/ui/motion'
 
 /** Un egreso dentro de un grupo: si está dividido, montoAsignado < exp.monto */
@@ -37,6 +39,8 @@ interface Props {
   userNames: Record<string, string>
   settings: Settings
   monedaBase: Currency
+  /** Egresos que aparecen en un solo grupo: pueden "viajar" de un grupo a otro al asignarse */
+  movibles?: Set<string>
 }
 
 export default function AssignmentGroup({
@@ -52,9 +56,20 @@ export default function AssignmentGroup({
   onToggleExpand,
   settings,
   monedaBase,
+  movibles,
 }: Props) {
   const { hideAmounts } = useSettingsStore()
   const isUnassigned = income === null && !tarjeta
+
+  // Cuando el grupo recibe egresos (p. ej. con Auto-asignar), el encabezado destella
+  const [headerRef, animateHeader] = useAnimate<HTMLDivElement>()
+  const prevCount = useRef(items.length)
+  useEffect(() => {
+    const recibio = items.length > prevCount.current
+    prevCount.current = items.length
+    if (!recibio || isUnassigned || !headerRef.current) return
+    animateHeader(headerRef.current, { backgroundColor: ['rgba(110, 158, 123, 0.18)', 'rgba(110, 158, 123, 0)'] }, { duration: 1.1, ease: 'easeOut' })
+  }, [items.length, isUnassigned, animateHeader, headerRef])
 
   const totalGastado = items.reduce(
     (sum, { exp, montoAsignado }) => sum + toBase(montoAsignado, exp.moneda, monedaBase, settings, txMonth(exp)),
@@ -72,18 +87,19 @@ export default function AssignmentGroup({
   const blur = hideAmounts ? 'blur-sm select-none' : ''
 
   return (
-    <div className={`mx-3 mb-2 rounded-[20px] overflow-hidden transition-shadow ${
+    <div className={`mx-4 overflow-hidden ${
       isUnassigned
-        ? 'bg-amber-500/[0.07] ring-1 ring-amber-500/25'
-        : 'bg-surface/75 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_6px_18px_-10px_rgba(0,0,0,0.12)]'
-    } ${isExpanded ? 'shadow-soft' : ''}`}>
+        ? 'mb-3 rounded-2xl bg-amber-500/[0.07]'
+        : 'border-b border-hairline'
+    }`}>
 
       {/* ── Card header ── */}
       <div
+        ref={headerRef}
         role="button"
         tabIndex={0}
         aria-expanded={isExpanded}
-        className="px-3.5 pt-2.5 pb-2.5 cursor-pointer select-none"
+        className={`${isUnassigned ? 'px-3.5' : 'px-0.5'} pt-3 pb-3 cursor-pointer select-none rounded-xl`}
         onClick={onToggleExpand}
         onKeyDown={(e) => { if (e.key === 'Enter') onToggleExpand() }}
       >
@@ -109,14 +125,14 @@ export default function AssignmentGroup({
                 </p>
               </>
             ) : isUnassigned ? (
-              <p className="text-sm font-bold text-amber-600">Sin asignar</p>
+              <p className="text-[15px] font-bold text-amber-700">Sin asignar</p>
             ) : (
               <>
-                <p className="text-[13px] font-semibold text-gray-900 truncate leading-tight">
+                <p className="text-[14px] font-semibold text-gray-900 truncate leading-tight">
                   {income!.descripcion || getCatFromSettings(income!.categoria, settings)?.nombre || income!.categoria}
                 </p>
                 <p className="text-[11px] text-gray-400 mt-0.5">
-                  {incomeDate} · {items.length} egreso{items.length !== 1 ? 's' : ''}
+                  {incomeDate} · <motion.span key={items.length} initial={{ opacity: 0.4, y: -3 }} animate={{ opacity: 1, y: 0 }} className="inline-block">{items.length}</motion.span> egreso{items.length !== 1 ? 's' : ''}
                 </p>
               </>
             )}
@@ -180,13 +196,14 @@ export default function AssignmentGroup({
 
       {/* ── Expense list ── */}
       <Collapse open={isExpanded}>
-        <div className="border-t border-hairline px-1.5 py-1.5 space-y-0.5">
+        <div className="border-t border-hairline px-0 py-1 space-y-0.5">
           {items.length === 0 ? (
             <p className="text-xs text-gray-400 px-3 py-2 italic">
               Ningún egreso asignado aún
             </p>
           ) : (
-            items.map(({ exp, montoAsignado, esParcial }) => {
+            <AnimatePresence initial={false}>
+            {items.map(({ exp, montoAsignado, esParcial }) => {
               const cat = getCatFromSettings(exp.categoria, settings)
               const isSelected = selectedIds.has(exp.id!)
               const dateStr = fechaCorta(exp.fecha.toDate())
@@ -194,8 +211,13 @@ export default function AssignmentGroup({
               return (
                 <motion.div
                   key={exp.id}
+                  // Si el egreso está en un solo grupo, al asignarse viaja de "Sin asignar" a su ingreso
+                  layoutId={movibles?.has(exp.id!) ? `asg-${exp.id}` : undefined}
                   layout="position"
-                  animate={{ opacity: exp.ejecutado ? 0.5 : 1 }}
+                  initial={{ opacity: 0, x: -10 }}
+                  animate={{ opacity: exp.ejecutado ? 0.5 : 1, x: 0 }}
+                  exit={{ opacity: 0, x: 28, height: 0, paddingTop: 0, paddingBottom: 0, transition: { duration: 0.28, ease: [0.4, 0, 0.2, 1] } }}
+                  transition={{ layout: { type: 'spring', stiffness: 320, damping: 32 }, duration: 0.25 }}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl transition-colors ${
                     isSelected ? 'bg-primary/[0.08]' : 'hover:bg-gray-500/[0.05]'
                   }`}
@@ -227,8 +249,8 @@ export default function AssignmentGroup({
                     onClick={() => onEdit(exp)}
                     className="flex-1 min-w-0 text-left"
                   >
-                    <p className={`text-xs font-semibold text-gray-900 truncate ${exp.ejecutado ? 'line-through' : ''}`}>
-                      {exp.descripcion || cat?.nombre || exp.categoria}{etiquetaAbono(exp)}
+                    <p className="text-xs font-semibold text-gray-900 truncate">
+                      <span className="tachable" data-on={!!exp.ejecutado}>{exp.descripcion || cat?.nombre || exp.categoria}{etiquetaAbono(exp)}</span>
                     </p>
                     <p className="text-[11px] text-gray-400 mt-px flex items-center gap-1 min-w-0">
                       <span className="truncate">{dateStr}{cat ? ` · ${cat.nombre}` : ''}</span>
@@ -243,8 +265,8 @@ export default function AssignmentGroup({
                   {/* Amount + status */}
                   <div className="flex-shrink-0 flex items-center gap-2">
                     <div className="text-right">
-                      <p className={`text-xs font-bold text-rose-500 tabular-nums ${blur} ${exp.ejecutado ? 'line-through' : ''}`}>
-                        -{formatAmount(toBase(montoAsignado, exp.moneda, monedaBase, settings, txMonth(exp)), monedaBase)}
+                      <p className={`text-xs font-bold text-rose-500 tabular-nums ${blur}`}>
+                        <span className="tachable" data-on={!!exp.ejecutado}>-{formatAmount(toBase(montoAsignado, exp.moneda, monedaBase, settings, txMonth(exp)), monedaBase)}</span>
                       </p>
                       {esParcial && (
                         <p className={`text-[10px] text-gray-400 tabular-nums leading-tight ${blur}`}>
@@ -260,17 +282,18 @@ export default function AssignmentGroup({
                       aria-label={exp.ejecutado ? 'Marcar pendiente' : 'Marcar ejecutado'}
                     >
                       <motion.span
-                        className={`w-4 h-4 rounded-full flex items-center justify-center border ${exp.ejecutado ? 'bg-emerald-500 border-emerald-500' : 'border-gray-300'}`}
+                        className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors duration-200 ${exp.ejecutado ? 'bg-emerald-500 border-emerald-500' : 'border-gray-300'}`}
                         animate={{ scale: exp.ejecutado ? [1, 1.25, 1] : 1 }}
                         transition={pulse}
                       >
-                        {exp.ejecutado && <Check size={10} strokeWidth={3.5} className="text-white" />}
+                        <DrawnCheck on={!!exp.ejecutado} size={10} strokeWidth={3.5} />
                       </motion.span>
                     </button>
                   </div>
                 </motion.div>
               )
-            })
+            })}
+            </AnimatePresence>
           )}
         </div>
       </Collapse>

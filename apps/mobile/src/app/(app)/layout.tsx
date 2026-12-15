@@ -15,6 +15,7 @@ import AgregarSheet from '@/components/consumos/AgregarSheet'
 import MarcarPagadoHost from '@/components/consumos/MarcarPagado'
 import Toast from '@/components/ui/Toast'
 import Onboarding from '@/components/Onboarding'
+import Celebracion from '@/components/ui/Celebracion'
 import { spring, springPop } from '@/components/ui/motion'
 import { LayoutDashboard, Target, BarChart2, Settings, Plus, type LucideIcon } from 'lucide-react'
 
@@ -32,21 +33,14 @@ function NavItem({ href, icon: Icon, label, active }: { href: string; icon: Luci
       aria-current={active ? 'page' : undefined}
       className="relative flex-1 flex flex-col items-center justify-center gap-0.5 h-full"
     >
-      {active && (
-        <motion.span
-          layoutId="nav-active"
-          transition={spring}
-          className="absolute inset-x-1.5 inset-y-1.5 rounded-[18px] bg-primary/10"
-        />
-      )}
       <motion.span
         className="relative"
-        animate={{ y: active ? -1 : 0, scale: active ? 1.06 : 1 }}
+        animate={{ scale: active ? 1.04 : 1 }}
         transition={spring}
       >
-        <Icon size={21} strokeWidth={active ? 2.3 : 1.8} className={active ? 'text-primary' : 'text-gray-400'} />
+        <Icon size={23} strokeWidth={active ? 2.4 : 1.7} className={active ? 'text-foreground' : 'text-gray-400'} />
       </motion.span>
-      <span className={`relative text-[10px] font-semibold transition-colors ${active ? 'text-primary' : 'text-gray-400'}`}>
+      <span className={`relative text-[10px] transition-colors ${active ? 'font-bold text-foreground' : 'font-medium text-gray-400'}`}>
         {label}
       </span>
     </Link>
@@ -96,7 +90,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               whileTap={{ scale: 0.9 }}
               whileHover={{ scale: 1.04 }}
               transition={springPop}
-              className="relative -mt-6 w-[54px] h-[54px] rounded-[18px] bg-brand flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(38,54,63,0.6)] ring-4 ring-[var(--background)]"
+              className="relative w-[46px] h-[46px] rounded-[15px] bg-primary flex items-center justify-center"
               aria-label="Agregar"
             >
               <motion.span
@@ -104,7 +98,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 transition={springPop}
                 className="inline-flex"
               >
-                <Plus size={26} color="white" strokeWidth={2.5} />
+                <Plus size={24} color="white" strokeWidth={2.4} />
               </motion.span>
             </motion.button>
           </div>
@@ -121,6 +115,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <MarcarPagadoHost />
       <Toast />
       <Onboarding />
+      <Celebracion />
     </div>
   )
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
 import { Check, TrendingUp, TrendingDown, Trash2 } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { esCupo } from '@finanzas/core/lib/modoGasto'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { Money } from '@/components/ui/AnimatedNumber'
+import DrawnCheck from '@/components/ui/DrawnCheck'
 import { springPop, stagger, pulse } from '@/components/ui/motion'
 import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
 import { deleteTransactionsWithUndo } from '@/lib/undo'
@@ -54,18 +55,22 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
   const iconScale    = useTransform(x, [-SWIPE_THRESHOLD * 1.4, -SWIPE_THRESHOLD, 0, SWIPE_THRESHOLD, SWIPE_THRESHOLD * 1.4], [1.15, 1, 0.6, 1, 1.15])
   const dragged = useRef(false)
   const armed = useRef(false)
+  // Al cruzar el umbral el ícono "salta": indica que al soltar se ejecuta la acción
+  const [listo, setListo] = useState(false)
 
   function handleDrag(_: unknown, info: PanInfo) {
     dragged.current = true
     const past = Math.abs(info.offset.x) > SWIPE_THRESHOLD
     if (past !== armed.current) {
       armed.current = past
+      setListo(past)
       if (past) haptic('light')
     }
   }
 
   function handleDragEnd(_: unknown, info: PanInfo) {
     armed.current = false
+    setListo(false)
     // El click que sigue al soltar no debe abrir el editor
     setTimeout(() => { dragged.current = false }, 0)
     if (info.offset.x > SWIPE_THRESHOLD) {
@@ -83,22 +88,30 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       animate={{ opacity: tx.ejecutado ? 0.5 : 1, y: 0 }}
       exit={{ opacity: 0, height: 0, marginBottom: 0, transition: { duration: 0.2 } }}
       transition={{ duration: 0.28, delay: stagger(index), ease: [0.22, 1, 0.36, 1] }}
-      className="relative w-full min-w-0 mb-1 rounded-[14px]"
+      className="relative w-full min-w-0 border-b border-hairline last:border-b-0"
     >
       {/* Acciones que aparecen detrás de la fila al deslizar */}
       <motion.div
         aria-hidden
         style={{ opacity: rightOpacity }}
-        className="absolute inset-0 rounded-2xl bg-emerald-500 flex items-center pl-3 text-white"
+        className="absolute inset-0 bg-emerald-500 flex items-center gap-1.5 pl-3 text-white"
       >
-        <motion.span style={{ scale: iconScale }} className="inline-flex"><Check size={18} strokeWidth={3} /></motion.span>
+        <motion.span style={{ scale: iconScale }} className="inline-flex">
+          <motion.span animate={{ scale: listo ? 1.3 : 1, rotate: listo ? -8 : 0 }} transition={springPop} className="inline-flex"><Check size={18} strokeWidth={3} /></motion.span>
+        </motion.span>
+        <motion.span animate={{ opacity: listo ? 1 : 0.7, x: listo ? 2 : 0 }} transition={springPop} className="text-[11px] font-bold">
+          {cupo ? 'Registrar' : tx.ejecutado ? 'Pendiente' : 'Pagado'}
+        </motion.span>
       </motion.div>
       <motion.div
         aria-hidden
         style={{ opacity: leftOpacity }}
-        className="absolute inset-0 rounded-2xl bg-rose-500 flex items-center justify-end pr-3 text-white"
+        className="absolute inset-0 bg-rose-500 flex items-center justify-end gap-1.5 pr-3 text-white"
       >
-        <motion.span style={{ scale: iconScale }} className="inline-flex"><Trash2 size={17} /></motion.span>
+        <motion.span animate={{ opacity: listo ? 1 : 0.7, x: listo ? -2 : 0 }} transition={springPop} className="text-[11px] font-bold">Borrar</motion.span>
+        <motion.span style={{ scale: iconScale }} className="inline-flex">
+          <motion.span animate={{ scale: listo ? 1.3 : 1, rotate: listo ? 8 : 0 }} transition={springPop} className="inline-flex"><Trash2 size={17} /></motion.span>
+        </motion.span>
       </motion.div>
 
     <motion.div
@@ -116,19 +129,17 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       onDragEnd={handleDragEnd}
       style={{ x }}
       whileTap={{ scale: 0.98 }}
-      className="relative w-full min-w-0 text-left px-2.5 py-1.5 rounded-[14px] bg-surface hover:bg-surface transition-colors overflow-hidden cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+      className="relative w-full min-w-0 text-left pl-7 pr-1 py-2 bg-background transition-colors overflow-hidden cursor-pointer"
     >
-      {/* Acento de color de la categoría */}
-      <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full" style={{ backgroundColor: dotColor }} />
 
       <div className="flex items-center justify-between gap-1 min-w-0">
-        <p className={`text-xs font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0 ${tx.ejecutado ? 'line-through' : ''}`}>
-          {tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}
+        <p className="text-[13px] font-semibold text-gray-900 truncate leading-tight flex-1 min-w-0">
+          <span className="tachable" data-on={!!tx.ejecutado}>{tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}</span>
         </p>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); haptic('light'); alternarEjecutado(tx, settings ?? DEFAULT_SETTINGS) }}
-          className="hit-44 p-1 -m-1 flex-shrink-0 inline-flex"
+          className={`hit-44 p-1 flex-shrink-0 inline-flex ${cupo ? '-m-1' : 'absolute left-0.5 top-2'}`}
           title={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
           aria-label={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
         >
@@ -136,32 +147,26 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
             <span className="h-4 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center">cupo</span>
           ) : (
           <motion.span
-            className={`w-4 h-4 rounded-full flex items-center justify-center border ${
-              tx.ejecutado ? 'bg-emerald-500 border-emerald-500' : 'border-gray-300'
+            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center border-[1.5px] transition-colors duration-200 ${
+              tx.ejecutado ? 'bg-primary border-primary' : 'border-gray-400'
             }`}
             animate={{ scale: tx.ejecutado ? [1, 1.25, 1] : 1 }}
             transition={pulse}
           >
-            <AnimatePresence>
-              {tx.ejecutado && (
-                <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={springPop} className="inline-flex">
-                  <Check size={10} strokeWidth={3.5} className="text-white" />
-                </motion.span>
-              )}
-            </AnimatePresence>
+            <DrawnCheck on={!!tx.ejecutado} size={10} strokeWidth={3.5} />
           </motion.span>
           )}
         </button>
       </div>
 
-      <p className={`text-[13px] font-bold tabular-nums truncate mt-0.5 leading-tight ${
-        isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-rose-500'
-      } ${blur} ${tx.ejecutado ? 'line-through' : ''}`}>
-        {formatAmount(montoBase, monedaBase)}
+      <p className={`text-[14px] font-semibold tabular-nums truncate mt-0.5 leading-tight ${
+        isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-gray-900'
+      } ${blur}`}>
+        <span className="tachable" data-on={!!tx.ejecutado}>{formatAmount(montoBase, monedaBase)}</span>
       </p>
 
-      <div className="flex items-center justify-between mt-0.5 gap-1 min-w-0">
-        <span className="text-[10px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
+      <div className="flex items-center justify-between flex-wrap mt-0.5 gap-x-1.5 min-w-0">
+        <span className="text-[11px] text-gray-400 truncate flex-shrink-0 inline-flex items-center gap-1">
           <span style={{ color: dotColor }} className="inline-flex"><CategoryIcon cat={cat} size={10} /></span>
           {vencido ? <span className="font-semibold text-rose-500">Vencido {dateStr}</span> : dateStr}
         </span>
@@ -189,7 +194,7 @@ function SkeletonRows() {
   return (
     <div className="space-y-1.5">
       {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="rounded-2xl bg-surface/60 px-2.5 py-2.5 space-y-2">
+        <div key={i} className="border-b border-hairline px-1 py-2.5 space-y-2">
           <div className="skeleton h-2.5 rounded-full w-3/4" />
           <div className="skeleton h-3 rounded-full w-1/2" />
           <div className="skeleton h-2 rounded-full w-1/4" />
@@ -298,7 +303,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
   const editar = useCallback((t: Transaction) => openEditModal(movimientoDeFila(t, transactions)), [openEditModal, transactions])
 
   return (
-    <div className="flex flex-1 min-h-0 overflow-hidden">
+    <div className="flex flex-1 min-h-0 overflow-hidden mx-3">
       <Column
         tipo="ingreso"
         count={ingresos.length}
@@ -320,7 +325,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
         }
       </Column>
 
-      <div className="w-px my-3 bg-hairline flex-shrink-0" />
+      <div className="w-0.5 bg-gray-900 flex-shrink-0" />
 
       <Column
         tipo="egreso"
@@ -358,20 +363,19 @@ function Column({ tipo, count, total, base, onScrollY, children }: {
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
       {/* Encabezado con total, separado de las filas por una línea fina */}
-      <div className="mx-1.5 px-1.5 pt-0.5 pb-2 mb-1 flex-shrink-0 border-b border-hairline">
+      <div className="px-2 pt-0.5 pb-1.5 flex-shrink-0 border-b-2 border-gray-900">
         <div className="flex items-center gap-1.5">
-          <span className={`w-1.5 h-1.5 rounded-full ${isIngreso ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-          <p className="eyebrow">
-            {isIngreso ? 'Ingresos' : 'Egresos'} <span className="opacity-60">· {count}</span>
+          <p className={`text-[13px] font-bold ${isIngreso ? 'text-emerald-600' : 'text-gray-900'}`}>
+            {isIngreso ? 'Ingresos' : 'Egresos'} <span className="font-medium text-gray-400">· {count}</span>
           </p>
         </div>
-        <p className={`text-[14px] font-bold mt-0.5 truncate ${isIngreso ? 'text-emerald-600' : 'text-rose-500'}`}>
+        <p className="text-[12px] font-semibold text-gray-500 tabular-nums mt-0.5 truncate">
           <Money value={total} currency={base} />
         </p>
       </div>
       <div
         // Las filas que se desplazan se desvanecen al llegar al encabezado en vez de cortarse
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1.5 pt-1 pb-28 no-scrollbar [mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)]"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pb-28 no-scrollbar [mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)]"
         onScroll={(e) => onScrollY?.(e.currentTarget.scrollTop)}
       >
         {children}
