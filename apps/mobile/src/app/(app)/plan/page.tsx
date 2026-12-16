@@ -3,6 +3,7 @@
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { Currency } from '@finanzas/core/types'
+import MonthTransition from '@/components/ui/MonthTransition'
 import PageHeader, { MonthSwitcher, PrivacyToggle } from '@/components/ui/PageHeader'
 import CuposDelMes from '@/components/consumos/CuposDelMes'
 import PlanVsRealTab from '@/components/consumos/PlanVsRealTab'
@@ -21,12 +22,12 @@ export default function PlanPage() {
         title="Plan vs real"
         actions={<><PrivacyToggle /><MonthSwitcher month={currentMonth} onPrev={prevMonth} onNext={nextMonth} compact /></>}
       />
-      <div className="flex-1 min-h-0 overflow-hidden">
+      <MonthTransition month={currentMonth} className="flex-1 min-h-0 overflow-hidden">
         <PlanVsRealTab encabezado={<>
           <CuposDelMes transactions={transactions} month={currentMonth} base={base} />
           <PagosDelMes transactions={transactions} base={base} />
         </>} />
-      </div>
+      </MonthTransition>
     </div>
   )
 }

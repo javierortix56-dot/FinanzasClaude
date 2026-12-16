@@ -20,11 +20,11 @@ export default function ProgressBar({
   return (
     <div className={`w-full rounded-full overflow-hidden ${trackClassName} ${className}`} style={{ height }}>
       <motion.div
-        className="h-full rounded-full"
+        className="h-full rounded-full transition-[background-color] duration-500"
         style={{ background: color }}
         initial={{ width: 0 }}
         animate={{ width: `${pct}%` }}
-        transition={{ type: 'spring', stiffness: 120, damping: 22 }}
+        transition={{ type: 'spring', stiffness: 140, damping: 13 }}
       />
     </div>
   )

@@ -9,7 +9,7 @@ import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { toBase, txToBase } from '@finanzas/core/lib/currency'
 import { monthLabel } from '@finanzas/core/lib/constants'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
-import { cuentaEnCaja, esConsumoTarjeta, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
+import { cuentaEnCaja, esConsumoTarjeta, faltaAsignarBase, necesitaRespaldo } from '@finanzas/core/lib/tarjetas'
 import { MoneyText } from '@/components/MoneyText'
 import { cn } from '@finanzas/core/lib/utils'
 import { Currency, Settings } from '@finanzas/core/types'
@@ -43,7 +43,7 @@ export function LedgerStats() {
   // igual que el badge de la barra lateral.
   const ingresoIds = new Set(ingresos.map((t) => t.id))
   const sinAsignarList = egresos.filter((t) => necesitaRespaldo(t, ingresoIds))
-  const sinAsignar = sinAsignarList.reduce((s, t) => s + txToBase(t, base, settings), 0)
+  const sinAsignar = sinAsignarList.reduce((s, t) => s + faltaAsignarBase(t, ingresoIds, base, settings), 0)
 
   const share = totalIn > 0 ? Math.round((totalOut / totalIn) * 100) : 0
 

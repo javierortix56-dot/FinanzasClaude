@@ -113,7 +113,14 @@ export default function HistoricoTab() {
   const diasTranscurridos = esMesActual
     ? new Date().getDate()
     : new Date(...(currentMonth.split('-').map(Number) as [number, number]), 0).getDate()
-  const promDiario = diasTranscurridos > 0 ? expMes / diasTranscurridos : 0
+  // Gasto por día: solo lo ya gastado (pagado hasta hoy), no lo planificado para el resto del mes
+  const finHoy = new Date(); finHoy.setHours(23, 59, 59, 999)
+  const expReal = esMesActual
+    ? transactions
+        .filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t) && t.ejecutado && t.fecha.toDate() <= finHoy)
+        .reduce((acc, t) => acc + txToBase(t, base, s), 0)
+    : expMes
+  const promDiario = diasTranscurridos > 0 ? expReal / diasTranscurridos : 0
 
   // Gasto por grupo de categoría (mes visible) para "top categoría"
   const gruposMes = new Map<string, number>()
@@ -157,8 +164,9 @@ export default function HistoricoTab() {
   })()
 
   // ── Top 5 gastos del mes ──────────────────────────────────────────────────
-  const topGastos = aCategorias(transactions)
-    .filter((t) => t.tipo === 'egreso')
+  // Misma vista que Resumen y Plan: el pago de la tarjeta por su monto total
+  const topGastos = transactions
+    .filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t))
     .map((t) => ({ t, montoBase: txToBase(t, base, s) }))
     .sort((a, b) => b.montoBase - a.montoBase)
     .slice(0, 5)
@@ -323,7 +331,7 @@ function Insight({ icon, label, value, tone }: {
     <div className="rounded-2xl bg-gray-500/[0.06] px-2.5 py-2.5 min-w-0">
       <span className={`w-6 h-6 rounded-lg flex items-center justify-center ${toneCls}`}>{icon}</span>
       <p className="text-[10px] text-gray-400 font-medium leading-tight mt-1.5 truncate">{label}</p>
-      <p className="text-sm font-bold text-gray-900 tabular-nums truncate mt-0.5">{value}</p>
+      <p className="text-sm font-bold text-gray-900 tabular-nums leading-tight mt-0.5">{value}</p>
     </div>
   )
 }

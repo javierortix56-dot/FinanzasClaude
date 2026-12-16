@@ -18,13 +18,13 @@ import { addTransaction, updateTransaction } from '@finanzas/core/lib/transactio
 import { adjustAssetSaldo } from '@finanzas/core/lib/assets'
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
 import { crearSubcategoria } from '@finanzas/core/lib/consumos'
-import { evalExpr, isExpression } from '@finanzas/core/lib/calc'
+import { evalExpr, evalMonto, isExpression, montoTexto } from '@finanzas/core/lib/calc'
 import { toBase, txToBase, txMonth } from '@finanzas/core/lib/currency'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
-import { Asignacion, Currency, Transaction, TransactionType } from '@finanzas/core/types'
-import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
-import { registrarAbono, detallePago, presentarPago, tarjetaDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
+import { AbonoTarjeta, Asignacion, Currency, Transaction, TransactionType } from '@finanzas/core/types'
+import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth, getCatFromSettings, fechaCorta } from '@finanzas/core/lib/constants'
+import { abonosDe, detallePago, guardarAbonos, mesPagoDeConsumo, nuevoIdAbono, presentarPago, tarjetaDe, tarjetaDeCategoriaPago, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
 import { cn } from '@finanzas/core/lib/utils'
 
 interface Props {
@@ -76,7 +76,7 @@ function Form({
     : ''
 
   const [tipo, setTipo]             = useState<TransactionType>(editing?.tipo ?? initialType)
-  const [monto, setMonto]           = useState(editing ? String(editing.monto) : '')
+  const [monto, setMonto]           = useState(editing ? montoTexto(editing.monto) : '')
   const [moneda, setMoneda]         = useState<Currency>(editing?.moneda ?? 'ARS')
   const [group, setGroup]           = useState(initialGroup)
   const [categoria, setCategoria]   = useState(editing?.categoria ?? '')
@@ -105,7 +105,7 @@ function Form({
   const [creandoSub, setCreandoSub] = useState(false)
 
   // El monto admite operaciones ("1500+320"), evaluadas sin eval()
-  const parsed = evalExpr(monto)
+  const parsed = evalMonto(monto)
   const montoNum = parsed ?? 0
   const esCuenta = isExpression(monto)
   const montoInvalid = monto.trim() !== '' && !(montoNum > 0)
@@ -186,6 +186,17 @@ function Form({
 
   const canSave = montoNum > 0 && !!categoria && !saving
 
+  // La categoría es el pago de una tarjeta: no es una compra. Esa tarjeta no se
+  // ofrece como medio (sería pagarla consigo misma) y se puede abrir su pago.
+  const tarjetaPagada = tipo === 'egreso' ? tarjetaDeCategoriaPago(categoria, s) : undefined
+  const pagoAuto = tarjetaPagada
+    ? transactions.find((t) => t.pagoTarjeta?.tarjetaId === tarjetaPagada.id && t.pagoTarjeta.mes === fecha.slice(0, 7) && t.pagoTarjeta.moneda === moneda)
+    : undefined
+  const tarjetasMedio = (s.tarjetas ?? []).filter((t) => t.id !== tarjetaPagada?.id)
+  useEffect(() => {
+    if (tarjetaPagada && ingresoId === `tc:${tarjetaPagada.id}`) setIngresoId('')
+  }, [tarjetaPagada, ingresoId])
+
   async function handleSave() {
     if (!(montoNum > 0)) return showToast('Ingresá un monto válido', 'error')
     if (!categoria) return showToast('Elegí una categoría', 'error')
@@ -220,42 +231,43 @@ function Form({
       tarjetaId,
     }
 
-    setSaving(true)
+    // Se cierra al instante: las listas ya muestran el cambio (guardado
+    // optimista en core). Si el servidor falla, el cambio se deshace solo y
+    // el aviso permite reabrir el formulario con lo cargado.
+    const guardar = editing?.id ? updateTransaction(editing.id, payload) : addTransaction(payload)
+    showToast(editing?.id ? 'Movimiento actualizado' : 'Movimiento agregado')
+    onClose()
     try {
-      if (editing?.id) {
-        await updateTransaction(editing.id, payload)
-        showToast('Movimiento actualizado')
-      } else {
-        await addTransaction(payload)
-        showToast('Movimiento agregado')
-      }
-
-      // Sincroniza el saldo de la cuenta de ahorro (misma lógica que mobile;
-      // antes desktop no la movía y el patrimonio quedaba desfasado).
-      try {
-        const txMonth = fecha.slice(0, 7)
-        const oldId = editing?.ahorroAssetId ?? ''
-        const newId = payload.ahorroAssetId ?? ''
-        if (editing?.id) {
-          if (oldId && oldId !== newId) {
-            await adjustAssetSaldo(oldId, -editing.monto, editing.fecha.toDate().toISOString().slice(0, 7))
-          }
-          if (newId) {
-            const delta = oldId === newId ? montoNum - editing.monto : montoNum
-            if (delta !== 0) await adjustAssetSaldo(newId, delta, txMonth)
-          }
-        } else if (newId) {
-          await adjustAssetSaldo(newId, montoNum, txMonth)
-        }
-      } catch (syncErr) {
-        console.error('[TransactionModal] ahorro sync:', syncErr)
-      }
-      onClose()
+      await guardar
     } catch (err) {
       console.error(err)
-      showToast('Error al guardar', 'error')
-    } finally {
-      setSaving(false)
+      const borrador = (editing?.id ? { ...editing, ...payload } : { ...payload }) as Transaction
+      showToast('No se pudo guardar el movimiento', 'error', {
+        label: 'Revisar',
+        onClick: () => useUIStore.getState().openEditModal(borrador),
+      })
+      return
+    }
+
+    // Sincroniza el saldo de la cuenta de ahorro (misma lógica que mobile),
+    // solo con el movimiento ya confirmado.
+    try {
+      const txMonth = fecha.slice(0, 7)
+      const oldId = editing?.ahorroAssetId ?? ''
+      const newId = payload.ahorroAssetId ?? ''
+      if (editing?.id) {
+        if (oldId && oldId !== newId) {
+          await adjustAssetSaldo(oldId, -editing.monto, editing.fecha.toDate().toISOString().slice(0, 7))
+        }
+        if (newId) {
+          const delta = oldId === newId ? montoNum - editing.monto : montoNum
+          if (delta !== 0) await adjustAssetSaldo(newId, delta, txMonth)
+        }
+      } else if (newId) {
+        await adjustAssetSaldo(newId, montoNum, txMonth)
+      }
+    } catch (syncErr) {
+      console.error('[TransactionModal] ahorro sync:', syncErr)
     }
   }
 
@@ -303,7 +315,7 @@ function Form({
               inputMode="decimal"
               value={monto}
               onChange={(e) => setMonto(e.target.value)}
-              onBlur={() => { if (esCuenta && parsed !== null) setMonto(String(parsed)) }}
+              onBlur={() => { if (esCuenta && parsed !== null) setMonto(montoTexto(parsed)) }}
               placeholder="0"
               aria-invalid={montoInvalid}
               className={cn(
@@ -452,6 +464,22 @@ function Form({
         </div>
       </div>
 
+      {tarjetaPagada && (
+        <div className="rounded-xl bg-amber-500/10 px-3.5 py-3 text-[12.5px] leading-snug">
+          <p>
+            <b>{getCatFromSettings(categoria, s)?.nombre ?? 'Esta categoría'}</b> es el pago de la tarjeta <b>{tarjetaPagada.nombre}</b>, no una compra.
+            {pagoAuto
+              ? ` El pago de ${monthLabel(fecha.slice(0, 7))} ya existe: ahí se cargan los abonos, en una o varias veces.`
+              : ' Si se guarda acá, se une al pago automático de la tarjeta como lo planificado.'}
+          </p>
+          {pagoAuto && (
+            <Button type="button" size="sm" className="mt-2" onClick={() => { onClose(); useUIStore.getState().openEditModal(pagoAuto) }}>
+              Abrir el pago de {monthLabel(fecha.slice(0, 7))}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Asignación y ahorro (solo egresos) */}
       <Collapse open={tipo === 'egreso'}>
         <div className="grid grid-cols-2 gap-3">
@@ -471,9 +499,9 @@ function Form({
                   ))}
                 </optgroup>
               )}
-              {(s.tarjetas ?? []).length > 0 && (
-                <optgroup label="Tarjetas (se paga el mes siguiente)">
-                  {(s.tarjetas ?? []).map((t) => (
+              {tarjetasMedio.length > 0 && (
+                <optgroup label="Tarjetas (se paga en el próximo vencimiento)">
+                  {tarjetasMedio.map((t) => (
                     <option key={t.id} value={`tc:${t.id}`}>{t.nombre}</option>
                   ))}
                 </optgroup>
@@ -481,7 +509,7 @@ function Form({
             </Select>
             {ingresoId.startsWith('tc:') && (
               <p className="mt-1.5 text-[11px] text-muted">
-                Se suma al pago de {monthLabel(shiftMonth(fecha.slice(0, 7), 1))}.
+                Se suma al pago de {monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(ingresoId.slice(3), s)))}.
               </p>
             )}
           </div>
@@ -534,10 +562,17 @@ function Form({
   )
 }
 
+/** Abono en edición: el monto como texto (admite cuentas, p. ej. 1500+320) */
+interface AbonoForm extends Omit<AbonoTarjeta, 'monto'> { monto: string }
+const isoLocal = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const r2 = (n: number) => Math.round(n * 100) / 100
+
 /**
  * Pago automático de una tarjeta: el total no se edita (sale de los consumos,
- * las cuotas y el saldo anterior); sí cuánto se abona, con qué ingreso y si
- * ya se pagó. Lo que no se abona pasa al pago del mes siguiente.
+ * las cuotas y el saldo anterior). Se paga con uno o varios abonos, cada uno
+ * con su fecha, su monto, el ingreso del que sale y si ya se pagó. Lo que no
+ * se abona pasa al pago del mes siguiente.
  */
 function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => void }) {
   const s = useSettingsStore((st) => st.settings) ?? DEFAULT_SETTINGS
@@ -546,16 +581,12 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
   const base = useAuthStore((st) => st.monedaBase) as Currency
   const p = pago.pagoTarjeta!
   const tarjeta = tarjetaDe(p.tarjetaId, s)
-  const previo = shiftMonth(p.mes, -1)
   const siguiente = shiftMonth(p.mes, 1)
+  const vencimiento = vencimientoDe(p)
+  const minimo = p.resumen?.minimo ?? null
 
-  const [abono, setAbono] = useState(String(pago.monto))
-  const [ingresoId, setIngresoId] = useState(() => {
-    if (pago.asignaciones.length > 1) return '__keep'
-    const id = pago.asignaciones[0]?.ingresoId ?? ''
-    return transactions.some((t) => t.id === id && t.tipo === 'ingreso') ? id : ''
-  })
-  const [ejecutado, setEjecutado] = useState(pago.ejecutado)
+  const [abonos, setAbonos] = useState<AbonoForm[]>(() => abonosDe(pago).map((a) => ({ ...a, monto: String(a.monto) })))
+  const [tocado, setTocado] = useState(false)
   const [saving, setSaving] = useState(false)
   const [verDetalle, setVerDetalle] = useState(false)
   const [detalle, setDetalle] = useState<DetallePago | null>(null)
@@ -567,11 +598,12 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
     return () => { vivo = false }
   }, [verDetalle, detalle, p, s])
 
-  const abonoNum = evalExpr(abono) ?? NaN
-  // El total es una estimación: se puede pagar más
-  const abonoValido = abonoNum >= 0
-  const pasa = abonoValido ? Math.max(p.total - abonoNum, 0) : 0
-  const demas = abonoValido ? Math.max(abonoNum - p.total, 0) : 0
+  const montos = abonos.map((a) => evalExpr(a.monto) ?? NaN)
+  const validos = montos.every((m) => m > 0)
+  const abonado = r2(montos.reduce((x, m) => x + (m > 0 ? m : 0), 0))
+  const pagado = r2(abonos.reduce((x, a, i) => x + (a.pagado && montos[i] > 0 ? montos[i] : 0), 0))
+  const falta = r2(Math.max(p.total - abonado, 0))
+  const demas = r2(Math.max(abonado - p.total, 0))
 
   const ingresoOptions = useMemo(() => transactions
     .filter((t) => t.tipo === 'ingreso')
@@ -585,21 +617,47 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
       return { ing, libre: txToBase(ing, base, s) - used }
     }), [transactions, pago.id, base, s])
 
+  /** Disponible de un ingreso descontando los abonos del formulario (salvo uno) */
+  const libreDe = (ingresoId: string, salvo?: string) => {
+    const i = ingresoOptions.find((x) => x.ing.id === ingresoId)
+    if (!i) return 0
+    const enForm = abonos.reduce((x, a, k) => x + (a.id !== salvo && a.ingresoId === ingresoId && montos[k] > 0
+      ? toBase(montos[k], p.moneda, base, s, p.mes) : 0), 0)
+    return i.libre - enForm
+  }
+
+  function cambiar(id: string, cambio: Partial<AbonoForm>) {
+    setTocado(true)
+    setAbonos((xs) => xs.map((a) => (a.id === id ? { ...a, ...cambio } : a)))
+  }
+  function quitar(id: string) {
+    setTocado(true)
+    setAbonos((xs) => xs.filter((a) => a.id !== id))
+  }
+  function agregar(monto: number | null) {
+    setTocado(true)
+    const hoy = isoLocal(new Date())
+    const fecha = hoy.slice(0, 7) === p.mes ? hoy : vencimiento ?? isoLocal(pago.fecha.toDate())
+    const ultimo = abonos[abonos.length - 1]?.ingresoId ?? null
+    const necesita = monto ? toBase(monto, p.moneda, base, s, p.mes) : 0
+    const conMas = [...ingresoOptions].sort((a, b) => libreDe(b.ing.id!) - libreDe(a.ing.id!))[0]
+    const ingresoId = ultimo && libreDe(ultimo) >= necesita
+      ? ultimo
+      : conMas && libreDe(conMas.ing.id!) > 0 ? conMas.ing.id! : null
+    setAbonos((xs) => [...xs, { id: nuevoIdAbono(), fecha, monto: monto ? String(r2(monto)) : '', ingresoId, pagado: fecha <= hoy }])
+  }
+
   async function handleSave() {
-    if (!abonoValido) return showToast('El abono no puede ser negativo', 'error')
-    const monto = Math.round(abonoNum * 100) / 100
+    if (!validos) return showToast('Cada abono necesita un monto mayor a cero', 'error')
+    if (!tocado) return onClose()
     setSaving(true)
     try {
-      if (monto !== pago.monto) await registrarAbono(pago, monto)
-      let asignaciones: Asignacion[]
-      if (ingresoId === '__keep') {
-        const prevTotal = pago.asignaciones.reduce((x, a) => x + a.monto, 0) || 1
-        asignaciones = monto > 0 ? pago.asignaciones.map((a) => ({ ...a, monto: Math.round((a.monto / prevTotal) * monto * 100) / 100 })) : []
-      } else {
-        asignaciones = ingresoId && monto > 0 ? [{ ingresoId, monto }] : []
-      }
-      await updateTransaction(pago.id!, { asignaciones, ejecutado })
-      showToast(pasa > 0 ? `Abono guardado · pasan ${formatNum(pasa)} ${p.moneda} a ${monthLabel(siguiente)}` : 'Pago actualizado')
+      await guardarAbonos(pago, abonos.map((a, i) => ({
+        ...a,
+        id: a.id.startsWith('ab_implicito') ? nuevoIdAbono() : a.id,
+        monto: r2(montos[i]),
+      })))
+      showToast(falta > 0.005 ? `Abonos guardados · pasan ${formatNum(falta)} ${p.moneda} a ${monthLabel(siguiente)}` : 'Pago actualizado')
       onClose()
     } catch (err) {
       console.error(err)
@@ -609,7 +667,7 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
     }
   }
 
-  const { lineas, estado, confirmado, saldoPasa, planificado } = presentarPago(p, abonoValido ? abonoNum : pago.monto)
+  const { lineas, estado, confirmado, saldoPasa, planificado } = presentarPago(p, abonado)
 
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); handleSave() }}>
@@ -619,7 +677,10 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
         </span>
         <div>
           <div className="text-[15px] font-semibold">{tarjeta?.nombre ?? 'Tarjeta eliminada'}{p.moneda !== 'ARS' ? ` · ${p.moneda}` : ''}</div>
-          <div className="text-xs text-muted capitalize">Pago de {monthLabel(p.mes)} · se genera solo y no se puede borrar</div>
+          <div className="text-xs text-muted">
+            <span className="capitalize">Pago de {monthLabel(p.mes)}</span>
+            {vencimiento ? ` · vence el ${fechaCorta(vencimiento)}` : ''} · se genera solo y no se puede borrar
+          </div>
         </div>
       </div>
 
@@ -634,14 +695,14 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
           <span>Total a pagar</span>
           <MoneyText amount={p.total} currency={p.moneda} />
         </div>
-        <div className={cn('text-[11px] font-semibold', confirmado ? 'text-income' : 'text-muted-2')}>{estado}</div>
-        {planificado !== null && <div className="text-[11px] text-muted">Planificó pagar <MoneyText amount={planificado} currency={p.moneda} /></div>}
-        {saldoPasa && (
-          <div className="text-[11px] text-unassigned">
-            Pasan <b><MoneyText amount={saldoPasa.monto} currency={p.moneda} /></b> a {saldoPasa.mes}
-            {saldoPasa.intereses !== null && <> y generan ≈ <b><MoneyText amount={saldoPasa.intereses} currency={p.moneda} /></b> de intereses con IVA ({saldoPasa.tem} % mensual)</>}.
+        {minimo !== null && minimo > 0 && (
+          <div className="flex justify-between text-muted">
+            <span>Pago mínimo</span>
+            <MoneyText amount={minimo} currency={p.moneda} />
           </div>
         )}
+        <div className={cn('text-[11px] font-semibold', confirmado ? 'text-income' : 'text-muted-2')}>{estado}</div>
+        {planificado !== null && <div className="text-[11px] text-muted">Planificó pagar <MoneyText amount={planificado} currency={p.moneda} /></div>}
       </div>
 
       <div>
@@ -672,47 +733,92 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
         </Collapse>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <Label htmlFor="pago-abono">Abono ({p.moneda})</Label>
-          <Input
-            id="pago-abono"
-            inputMode="decimal"
-            value={abono}
-            onChange={(e) => setAbono(e.target.value)}
-            aria-invalid={!abonoValido}
-            className={cn('tnum', !abonoValido && 'border-expense/50 ring-4 ring-expense/10')}
-          />
-          <div className="mt-1.5 flex items-center justify-between text-[11px]">
-            {pasa > 0.005
-              ? <span className="text-unassigned font-medium">Pasan <MoneyText amount={pasa} currency={p.moneda} /> a {monthLabel(siguiente)}</span>
-              : demas > 0.005
-                ? <span className="text-muted">Pagás <MoneyText amount={demas} currency={p.moneda} /> más que el total</span>
-                : <span className="text-muted">Se paga el total</span>}
-            {abonoNum !== p.total && (
-              <button type="button" className="font-semibold text-primary" onClick={() => setAbono(String(p.total))}>Pagar total</button>
-            )}
-          </div>
+      <div className="space-y-2">
+        <div className="flex items-baseline justify-between">
+          <Label>Abonos ({p.moneda})</Label>
+          <span className="text-[11px] text-muted">
+            Pagado <MoneyText amount={pagado} currency={p.moneda} /> de <MoneyText amount={abonado} currency={p.moneda} />
+          </span>
         </div>
-        <div>
-          <Label htmlFor="pago-asig">Se paga con</Label>
-          <Select id="pago-asig" value={ingresoId} onChange={(e) => setIngresoId(e.target.value)}>
-            <option value="">Sin asignar</option>
-            {pago.asignaciones.length > 1 && <option value="__keep">Dividido entre {pago.asignaciones.length} ingresos (conservar)</option>}
-            {ingresoOptions.map(({ ing, libre }) => (
-              <option key={ing.id} value={ing.id}>
-                {ing.descripcion || '(sin descripción)'} · libre {Math.round(libre).toLocaleString('es-AR')} {base}
-              </option>
-            ))}
-          </Select>
+
+        {abonos.length === 0 && (
+          <p className="text-xs text-muted italic">Sin abonos: este mes no se paga nada y el total pasa a {monthLabel(siguiente)}.</p>
+        )}
+
+        {abonos.map((a, i) => {
+          const valido = montos[i] > 0
+          const tarde = !!vencimiento && !a.pagado && a.fecha > vencimiento
+          return (
+            <div key={a.id} className="rounded-xl bg-surface-2 p-3 space-y-2">
+              <div className="grid grid-cols-[1fr_150px_auto_auto] items-center gap-2">
+                <Input
+                  inputMode="decimal"
+                  placeholder="Monto"
+                  value={a.monto}
+                  onChange={(e) => cambiar(a.id, { monto: e.target.value })}
+                  aria-label={`Monto del abono ${i + 1}`}
+                  aria-invalid={!valido}
+                  className={cn('tnum', !valido && 'border-expense/50 ring-4 ring-expense/10')}
+                />
+                <Input type="date" value={a.fecha} aria-label={`Fecha del abono ${i + 1}`}
+                  onChange={(e) => e.target.value && cambiar(a.id, { fecha: e.target.value })} />
+                <Toggle checked={a.pagado} onChange={(v) => cambiar(a.id, { pagado: v })} label={a.pagado ? 'Pagado' : 'Pendiente'} />
+                <Button type="button" variant="secondary" aria-label={`Quitar abono ${i + 1}`} onClick={() => quitar(a.id)}>
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+              <Select value={a.ingresoId ?? ''} aria-label={`Ingreso del abono ${i + 1}`}
+                onChange={(e) => cambiar(a.id, { ingresoId: e.target.value || null })}>
+                <option value="">Sin asignar a un ingreso</option>
+                {ingresoOptions.map(({ ing }) => (
+                  <option key={ing.id} value={ing.id}>
+                    {ing.descripcion || '(sin descripción)'} · {fechaCorta(isoLocal(ing.fecha.toDate()))} · libre {formatNum(libreDe(ing.id!, a.id))} {base}
+                  </option>
+                ))}
+              </Select>
+              {a.ingresoId && valido && libreDe(a.ingresoId) < 0 && (
+                <p className="text-[11px] font-semibold text-expense">Este ingreso no alcanza: queda en negativo.</p>
+              )}
+              {tarde && <p className="text-[11px] font-semibold text-unassigned">Queda después del vencimiento ({fechaCorta(vencimiento!)}).</p>}
+            </div>
+          )
+        })}
+
+        <div className="flex flex-wrap gap-2">
+          {falta > 0.005 && (
+            <Button type="button" variant="secondary" onClick={() => agregar(falta)}>
+              <Plus className="h-3.5 w-3.5" /> {abonos.length ? 'Lo que falta' : 'El total'} · {formatNum(falta)} {p.moneda}
+            </Button>
+          )}
+          {minimo !== null && minimo - abonado > 0.005 && (
+            <Button type="button" variant="secondary" onClick={() => agregar(r2(minimo - abonado))}>
+              <Plus className="h-3.5 w-3.5" /> {abonos.length ? 'Hasta el mínimo' : 'El mínimo'} · {formatNum(minimo - abonado)} {p.moneda}
+            </Button>
+          )}
+          <Button type="button" variant="secondary" onClick={() => agregar(null)}>
+            <Plus className="h-3.5 w-3.5" /> Otro abono
+          </Button>
+        </div>
+
+        <div className="text-[11px]">
+          {falta > 0.005 ? (
+            <span className="text-unassigned font-medium">
+              Pasan <MoneyText amount={falta} currency={p.moneda} /> a {monthLabel(siguiente)}
+              {saldoPasa?.intereses != null && saldoPasa.tem != null && (
+                <> y generan ≈ <MoneyText amount={saldoPasa.intereses} currency={p.moneda} /> de intereses con IVA ({saldoPasa.tem.toLocaleString('es-AR', { maximumFractionDigits: 2 })} % mensual)</>
+              )}.
+            </span>
+          ) : demas > 0.005 ? (
+            <span className="text-muted">Abona <MoneyText amount={demas} currency={p.moneda} /> más que el total.</span>
+          ) : abonos.length > 0 ? (
+            <span className="text-income font-semibold">Cubre el total</span>
+          ) : null}
         </div>
       </div>
 
-      <Toggle checked={ejecutado} onChange={setEjecutado} label="Pagado" />
-
       <div className="flex justify-end gap-2 pt-4 border-t border-hairline">
         <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
-        <Button type="submit" disabled={saving || !abonoValido}>{saving ? 'Guardando…' : 'Guardar'}</Button>
+        <Button type="submit" disabled={saving || !validos}>{saving ? 'Guardando…' : 'Guardar'}</Button>
       </div>
     </form>
   )

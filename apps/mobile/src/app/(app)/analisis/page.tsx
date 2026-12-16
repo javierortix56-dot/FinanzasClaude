@@ -5,8 +5,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import HistoricoTab from '@/components/analisis/HistoricoTab'
 import ResumenesTab from '@/components/resumenes/ResumenesTab'
+import MonthTransition from '@/components/ui/MonthTransition'
 import PageHeader, { MonthSwitcher } from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
+import { usePestana } from '@/lib/pestana'
 
 type Tab = 'historico' | 'resumenes'
 
@@ -19,7 +21,7 @@ const TAB_LABELS: Record<Tab, string> = {
 
 export default function AnalisisPage() {
   const { currentMonth, prevMonth, nextMonth } = useTransactionStore()
-  const [tab, setTab] = useState<Tab>('historico')
+  const [tab, setTab] = usePestana<Tab>('analisis', TABS, 'historico')
   // Dirección del cambio de tab para deslizar el contenido hacia el lado correcto
   const [dir, setDir] = useState(1)
 
@@ -59,7 +61,9 @@ export default function AnalisisPage() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="h-full"
           >
-            {tab === 'historico' ? <HistoricoTab /> : <ResumenesTab />}
+            <MonthTransition month={currentMonth} className="h-full">
+              {tab === 'historico' ? <HistoricoTab /> : <ResumenesTab />}
+            </MonthTransition>
           </motion.div>
         </AnimatePresence>
       </div>

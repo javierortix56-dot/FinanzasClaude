@@ -20,7 +20,33 @@ function sessionToUser(session: Session | null): SessionUser | null {
  * onAuthStateChange emite INITIAL_SESSION de entrada, así que también
  * resuelve el estado inicial (authReady).
  */
+/**
+ * Sesión que Supabase dejó guardada en el dispositivo, leída sin red. Con ella
+ * la app se muestra al instante con los datos en caché mientras Supabase
+ * valida o renueva la sesión; las consultas esperan esa validación igual.
+ */
+function sesionGuardada(): Session | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key || !/^sb-.+-auth-token$/.test(key)) continue
+      const s = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (s?.refresh_token && s?.user?.email) return s as Session
+    }
+  } catch { /* sin acceso a localStorage: se espera a Supabase */ }
+  return null
+}
+
 export function initAuth(): () => void {
+  // Si hay sesión guardada no se espera a la red para mostrar la app. Si
+  // resulta inválida, onAuthStateChange la borra y aparece el login.
+  const guardada = sesionGuardada()
+  if (guardada) {
+    const store = useAuthStore.getState()
+    store.setUser(sessionToUser(guardada))
+    store.setAuthReady(true)
+  }
   const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
     const store = useAuthStore.getState()
     store.setUser(sessionToUser(session))

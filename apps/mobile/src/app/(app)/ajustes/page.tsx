@@ -12,6 +12,7 @@ import { AnimatePresence, motion, type PanInfo } from 'motion/react'
 import PageHeader from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
 import { springSoft } from '@/components/ui/motion'
+import { useBackClose } from '@/lib/backClose'
 import CategoryTree from '@/components/ajustes/CategoryTree'
 import TarjetasAjustes from '@/components/ajustes/TarjetasAjustes'
 import CuposAjustes from '@/components/ajustes/CuposAjustes'
@@ -599,7 +600,7 @@ export default function AjustesPage() {
             label="Apariencia"
             icon={<Palette size={15} />}
             tint="#4f8fa8"
-            hint={theme === 'system' ? 'Según el sistema' : theme === 'dark' ? 'Oscuro' : 'Claro'}
+            hint={{ system: 'Según el sistema', light: 'Claro', dark: 'Oscuro', lima: 'Lima', atardecer: 'Atardecer' }[theme]}
             open={openSection === 'apariencia'}
             onToggle={() => toggle('apariencia')}
           >
@@ -616,6 +617,32 @@ export default function AjustesPage() {
                   { value: 'dark', label: 'Oscuro' },
                 ]}
               />
+              <p className="eyebrow pt-2 mb-2">Paletas</p>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  { value: 'lima', label: 'Lima', desc: 'Neon Lime · Deep Space', colores: ['#0a0a14', '#3d6a8f', '#a1f373', '#5fbf6a'] },
+                  { value: 'atardecer', label: 'Atardecer', desc: 'Sunset Orange · Midnight Navy', colores: ['#032032', '#ffffff', '#e9b9a0', '#ec9246'] },
+                ] as const).map((p) => {
+                  const activo = theme === p.value
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      aria-pressed={activo}
+                      onClick={() => changeTheme(p.value)}
+                      className={`text-left rounded-xl p-2.5 border transition-colors ${
+                        activo ? 'border-primary ring-1 ring-primary' : 'border-gray-200'
+                      }`}
+                    >
+                      <span className="flex h-6 rounded-md overflow-hidden">
+                        {p.colores.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}
+                      </span>
+                      <span className="block mt-2 text-sm font-semibold text-gray-900">{p.label}</span>
+                      <span className="block text-[10px] text-gray-400 leading-snug">{p.desc}</span>
+                    </button>
+                  )
+                })}
+              </div>
               <p className="text-[11px] text-gray-400">Se guarda en este dispositivo.</p>
             </div>
           </Section>
@@ -1149,6 +1176,8 @@ function Section({ label, icon, tint, hint, open, onToggle, children }: {
   onToggle: () => void
   children: React.ReactNode
 }) {
+  // "Atrás" del teléfono cierra la sub-página en lugar de salir de Ajustes
+  useBackClose(open, onToggle)
   // Deslizar hacia la derecha cierra la sub-página (como el "atrás" de iOS)
   function handleDragEnd(_: unknown, info: PanInfo) {
     if (info.offset.x > 90 || info.velocity.x > 500) onToggle()

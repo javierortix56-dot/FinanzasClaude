@@ -21,13 +21,13 @@ import Sparkline from '@/components/ui/Sparkline'
 import ProgressBar from '@/components/ui/ProgressBar'
 import { InsightsList } from '@/components/InsightsList'
 import { toBase, txToBase } from '@finanzas/core/lib/currency'
-import { getCatFromSettings, getParentGroup, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, getParentGroup, monthLabel, shiftMonth, fechaCorta } from '@finanzas/core/lib/constants'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { fetchLastNMonths } from '@finanzas/core/lib/analytics'
 import { computeInsights } from '@finanzas/core/lib/insights'
 import { calcularCupos, Cupo } from '@finanzas/core/lib/planVsReal'
 import { useConsumos } from '@finanzas/core/lib/useConsumos'
-import { aCategorias, cuentaEnCaja, esConsumoTarjeta, necesitaRespaldo, saldoQuePasa } from '@finanzas/core/lib/tarjetas'
+import { aCategorias, cuentaEnCaja, esConsumoTarjeta, faltaAsignarBase, saldoQuePasa } from '@finanzas/core/lib/tarjetas'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { Currency, Transaction, Settings } from '@finanzas/core/types'
 import { PageScroll } from '@/components/shell/PageScroll'
@@ -166,8 +166,7 @@ export default function DashboardPage() {
 
   const ingresoIds = new Set(ingresos.map((i) => i.id))
   const sinAsignarTotal = egresos
-    .filter((e) => necesitaRespaldo(e, ingresoIds))
-    .reduce((sum, t) => sum + txToBase(t, base, s), 0)
+    .reduce((sum, t) => sum + faltaAsignarBase(t, ingresoIds, base, s), 0)
 
   const recientes = [...transactions]
     .sort((a, b) => b.fecha.toDate().getTime() - a.fecha.toDate().getTime())
@@ -453,7 +452,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
 
 function RecentRow({ t, settings, index, onClick }: { t: Transaction; settings: Settings; index: number; onClick: () => void }) {
   const cat = getCatFromSettings(t.categoria, settings)
-  const fechaStr = t.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
+  const fechaStr = fechaCorta(t.fecha.toDate())
   const ingreso = t.tipo === 'ingreso'
   return (
     <motion.button

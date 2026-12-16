@@ -1,6 +1,6 @@
 import { Asignacion, Currency, Settings, Transaction } from '../types'
 import { toBase, txToBase, txMonth } from './currency'
-import { necesitaRespaldo } from './tarjetas'
+import { faltaAsignar, necesitaRespaldo } from './tarjetas'
 
 /** Día (YYYY-MM-DD) de un movimiento, para comparar fechas sin la hora */
 const dia = (t: Transaction) => {
@@ -21,8 +21,11 @@ const dia = (t: Transaction) => {
  * 3. Solo si lo cobrado hasta esa fecha no alcanza (p. ej. gastos del 1 al 3,
  *    antes del primer sueldo), completa con los ingresos posteriores, del más
  *    próximo en adelante.
- * 4. Si no alcanza ni con todos, lo que falta queda sobre el ingreso que le
- *    corresponde por fecha (su disponible queda en negativo, a la vista).
+ * 4. Nunca excede el disponible de un ingreso. Si lo que falta asignar supera
+ *    todo lo disponible, el faltante se descuenta de los egresos más grandes
+ *    (primero el mayor): quedan asignados en parte y el resto, sin asignar.
+ * 5. Un egreso asignado en parte conserva lo que ya tiene: solo se asigna lo que falta.
+ * 6. Los egresos a los que no se les puede asignar nada no aparecen en el plan.
  */
 export function planAutoAssign(
   ingresos: Transaction[],
@@ -49,8 +52,37 @@ export function planAutoAssign(
     dia(a).localeCompare(dia(b)) || txToBase(b, base, s) - txToBase(a, base, s),
   )
 
-  return ordered.map((exp) => {
-    const expBase = txToBase(exp, base, s)
+  // Lo que falta asignar de cada egreso, en la moneda base
+  const faltaBase = new Map<Transaction, number>()
+  for (const exp of ordered) {
+    const faltaMoneda = faltaAsignar(exp, ingresoIds)
+    faltaBase.set(exp, exp.monto > 0 ? txToBase(exp, base, s) * (faltaMoneda / exp.monto) : 0)
+  }
+
+  // Si no alcanza todo lo disponible, el faltante se recorta de los egresos
+  // más grandes: así ningún ingreso queda excedido y el corte cae en un solo
+  // egreso (o en los menos posibles), que queda asignado en parte.
+  const disponible = ingresos.reduce((x, i) => x + cap(i), 0)
+  const planBase = new Map(faltaBase)
+  let deficit = [...faltaBase.values()].reduce((x, v) => x + v, 0) - disponible
+  if (deficit > 0.005) {
+    const porTamano = [...ordered].sort((a, b) => faltaBase.get(b)! - faltaBase.get(a)!)
+    for (const exp of porTamano) {
+      if (deficit <= 0.005) break
+      const recorte = Math.min(planBase.get(exp)!, deficit)
+      planBase.set(exp, planBase.get(exp)! - recorte)
+      deficit -= recorte
+    }
+  }
+
+  const plan: { exp: Transaction; asignaciones: Asignacion[] }[] = []
+  for (const exp of ordered) {
+    // Lo ya asignado a ingresos existentes se conserva; se planifica solo lo que falta
+    const previas = exp.asignaciones.filter((a) => ingresoIds.has(a.ingresoId) && a.monto > 0)
+    const faltaMoneda = faltaAsignar(exp, ingresoIds)
+    const expBase = faltaBase.get(exp)!
+    const objetivo = planBase.get(exp)!
+    if (objetivo <= 0.005) continue
     const d = dia(exp)
 
     // Orden de preferencia: cobrados hasta esa fecha (el más reciente primero)
@@ -64,7 +96,7 @@ export function planAutoAssign(
     const preferencia = [...antes, ...despues]
 
     const partes: { inc: Transaction; base: number }[] = []
-    let falta = expBase
+    let falta = objetivo
     for (const inc of preferencia) {
       if (falta <= 0.005) break
       const parte = Math.min(cap(inc), falta)
@@ -72,26 +104,29 @@ export function planAutoAssign(
       partes.push({ inc, base: parte })
       falta -= parte
     }
-    // No alcanza ni con todos: el resto va al que le corresponde por fecha
-    if (falta > 0.005) {
-      const destino = preferencia[0]
-      const existente = partes.find((p) => p.inc.id === destino.id)
-      if (existente) existente.base += falta
-      else partes.unshift({ inc: destino, base: falta })
-    }
+    if (partes.length === 0) continue
     for (const p of partes) capacity.set(p.inc.id!, (capacity.get(p.inc.id!) ?? 0) - p.base)
 
-    // A la moneda del egreso; la última parte se ajusta para que la suma sea exacta
-    const factor = expBase > 0 ? exp.monto / expBase : 0
-    const asignaciones: Asignacion[] = []
+    // A la moneda del egreso. Si se asigna completo, la última parte se ajusta
+    // para que la suma sea exacta; si queda en parte, se redondea hacia abajo
+    // para no pasarse del disponible.
+    const factor = expBase > 0 ? faltaMoneda / expBase : 0
+    const completo = falta <= 0.005 && objetivo >= expBase - 0.005
+    const asignaciones: Asignacion[] = previas.map((a) => ({ ...a }))
     let acumulado = 0
+    let agregado = false
     partes.forEach((p, i) => {
-      const monto = i === partes.length - 1
-        ? Math.round((exp.monto - acumulado) * 100) / 100
-        : Math.round(p.base * factor * 100) / 100
+      const monto = completo && i === partes.length - 1
+        ? Math.round((faltaMoneda - acumulado) * 100) / 100
+        : Math.floor(p.base * factor * 100) / 100
       acumulado += monto
-      if (monto > 0) asignaciones.push({ ingresoId: p.inc.id!, monto })
+      if (monto <= 0) return
+      agregado = true
+      const misma = asignaciones.find((a) => a.ingresoId === p.inc.id)
+      if (misma) misma.monto = Math.round((misma.monto + monto) * 100) / 100
+      else asignaciones.push({ ingresoId: p.inc.id!, monto })
     })
-    return { exp, asignaciones }
-  })
+    if (agregado) plan.push({ exp, asignaciones })
+  }
+  return plan
 }

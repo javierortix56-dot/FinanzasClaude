@@ -9,8 +9,11 @@ import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { usuarioId } from '@finanzas/core/lib/resumenes'
 import { describirDestino, destinoGasto, fetchMovimientosDe, registrarGastosReales } from '@finanzas/core/lib/modoGasto'
 import { fetchReglas, reglaParaNombre } from '@finanzas/core/lib/comercioReglas'
-import { getCatFromSettings, toLocalDateString } from '@finanzas/core/lib/constants'
-import { evalExpr } from '@finanzas/core/lib/calc'
+import { formatAmount, getCatFromSettings, monthLabel, shiftMonth, toLocalDateString } from '@finanzas/core/lib/constants'
+import { mesPagoDeConsumo, tarjetaDeCategoriaPago } from '@finanzas/core/lib/tarjetas'
+import { addCompraCuotas, deleteCompraCuotas } from '@finanzas/core/lib/cuotas'
+import { offerUndo } from '@/lib/undo'
+import { evalMonto } from '@finanzas/core/lib/calc'
 import { Consumo, Currency, MedioPago, Settings, Transaction } from '@finanzas/core/types'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
 import CategoriaSelect from '@/components/consumos/CategoriaSelect'
@@ -41,6 +44,9 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
   const [fecha, setFecha] = useState(toLocalDateString())
   const [medio, setMedio] = useState('')
   const [guardando, setGuardando] = useState(false)
+  // Cuotas (solo con tarjeta de crédito): '1', '3', '6', '12' u 'otra'
+  const [cuotas, setCuotas] = useState('1')
+  const [cuotasOtra, setCuotasOtra] = useState('')
   const [archivo, setArchivo] = useState<{ file: File; modo: 'ticket' | 'movimientos' } | null>(null)
   const fotoRef = useRef<HTMLInputElement>(null)
   const capturaRef = useRef<HTMLInputElement>(null)
@@ -55,15 +61,31 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
     return () => { cancel = true }
   }, [open, mes])
   const destino = useMemo(() => (categoria ? destinoGasto({ categoria, fecha }, movs, s) : null), [categoria, fecha, movs, s])
+  // El pago de una tarjeta no es un gasto: se registra como abono en el pago automático del mes
+  const tarjetaPagada = categoria ? tarjetaDeCategoriaPago(categoria, s) : undefined
+  const pagoAuto = tarjetaPagada
+    ? movs.find((t) => t.pagoTarjeta?.tarjetaId === tarjetaPagada.id && t.pagoTarjeta.mes === mes && t.pagoTarjeta.moneda === moneda)
+    : undefined
+  const tarjetasMedio = tarjetas.filter((t) => t.id !== tarjetaPagada?.id)
+  useEffect(() => {
+    if (tarjetaPagada && medio === `t:${tarjetaPagada.id}`) setMedio('')
+  }, [tarjetaPagada, medio])
+  function abrirPago() {
+    if (!pagoAuto) return
+    haptic('light')
+    onClose()
+    useUIStore.getState().openEditModal(pagoAuto)
+  }
   // Pago planificado: se propone su monto (se corrige si vino otro)
   useEffect(() => {
-    if (destino?.tipo === 'pago' && !monto) setMonto(String(Math.round(destino.linea.montoPlanificado ?? destino.linea.monto)))
+    if (destino?.tipo === 'pago' && !monto && !tarjetaDeCategoriaPago(destino.linea.categoria, s)) setMonto(String(Math.round(destino.linea.montoPlanificado ?? destino.linea.monto)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destino])
 
   useEffect(() => {
     if (!open) return
     setMonto(''); setComercio(''); setFecha(toLocalDateString()); setCategoria(categoriaInicial ?? null)
+    setCuotas('1'); setCuotasOtra('')
     // Un solo medio: si hay una tarjeta, es la opción más común
     setMedio(tarjetas.length === 1 ? `t:${tarjetas[0].id}` : '')
     fetchReglas().then((r) => { reglasRef.current = r }).catch(() => {})
@@ -78,13 +100,32 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
   }
 
   // "20.000" = veinte mil (punto de miles); la coma es el decimal; se admiten cuentas ("12.500+7.500")
-  const valor = evalExpr(monto.replace(/\.(?=\d{3}(?!\d))/g, '')) ?? 0
-  const valido = valor > 0 && !!categoria
+  const valor = evalMonto(monto) ?? 0
+  // Con tarjeta: a qué pago va y, si es en cuotas, cuánto es cada una
+  const tarjetaSel = medio.startsWith('t:') ? tarjetas.find((t) => t.id === medio.slice(2)) : undefined
+  const mesPago = tarjetaSel ? mesPagoDeConsumo(fecha, tarjetaSel) : null
+  const nCuotas = !tarjetaSel ? 1 : cuotas === 'otra' ? parseInt(cuotasOtra, 10) || 0 : Number(cuotas)
+  const enCuotas = !!tarjetaSel && nCuotas > 1
+  const cuotasOk = !tarjetaSel || (nCuotas >= 1 && nCuotas <= 60)
+  const montoCuota = enCuotas ? Math.round((valor / nCuotas) * 100) / 100 : valor
+  const valido = valor > 0 && !!categoria && !pagoAuto && cuotasOk
 
   async function guardar() {
     if (!valido) return
     setGuardando(true)
     try {
+      // En cuotas: es una compra en cuotas de la tarjeta; cada cuota entra en el pago de su mes
+      if (enCuotas && tarjetaSel && mesPago) {
+        const nombre = comercio.trim() || (getCatFromSettings(categoria!, s)?.nombre ?? 'Compra en cuotas')
+        const id = await addCompraCuotas({
+          descripcion: nombre, tarjeta: tarjetaSel.nombre, moneda, montoCuota, totalCuotas: nCuotas,
+          primerMes: mesPago, creadoPor: usuarioId(user),
+        })
+        offerUndo(`${nombre} en ${nCuotas} cuotas`, () => deleteCompraCuotas(id))
+        haptic('success')
+        onClose()
+        return
+      }
       const esTarjeta = medio.startsWith('t:')
       await registrarGastosReales([{
         fecha, monto: Math.round(valor * 100) / 100, moneda, categoria: categoria!,
@@ -119,7 +160,7 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
             <button onClick={onClose} className="h-11 rounded-2xl glass text-sm font-semibold text-gray-700">Cancelar</button>
             <button onClick={guardar} disabled={!valido || guardando}
               className="h-11 rounded-2xl bg-brand text-white text-sm font-bold shadow-soft disabled:opacity-60">
-              {guardando ? 'Guardando…' : !categoria && valor > 0 ? 'Elija la categoría' : 'Guardar'}
+              {guardando ? 'Guardando…' : pagoAuto ? 'Use el pago de la tarjeta' : !categoria && valor > 0 ? 'Elija la categoría' : 'Guardar'}
             </button>
           </div>
         }
@@ -148,11 +189,28 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
               {(['ARS', 'USD', 'COP'] as Currency[]).map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </div>
+          {valor > 0 && monto.trim() !== String(valor) && (
+            <p className="mt-1 text-[11px] font-semibold text-gray-400 tabular-nums">= {formatAmount(valor, moneda)}</p>
+          )}
         </div>
         <div>
           <FieldLabel>Categoría</FieldLabel>
           <CategoriaSelect value={categoria} onChange={setCategoria} s={s} className={fieldClass} />
-          {destino && categoria && (
+          {tarjetaPagada ? (
+            <div className="mt-1.5 rounded-xl bg-amber-500/[0.08] ring-1 ring-amber-500/25 px-3 py-2 space-y-1.5">
+              <p className="text-[11.5px] text-gray-700 leading-snug">
+                Es el pago de la tarjeta <b>{tarjetaPagada.nombre}</b>, no una compra.
+                {pagoAuto
+                  ? ` Se carga como abono en el pago de ${monthLabel(mes)}, en una o varias veces.`
+                  : ` No hay pago de ${monthLabel(mes)} en ${moneda} para esta tarjeta; si lo guarda, queda como un gasto suelto.`}
+              </p>
+              {pagoAuto && (
+                <button type="button" onClick={abrirPago} className="h-8 px-3 rounded-lg bg-primary text-white text-[12px] font-semibold">
+                  Abrir el pago de {monthLabel(mes)}
+                </button>
+              )}
+            </div>
+          ) : destino && categoria && (
             <p className={`mt-1 text-[11px] font-medium ${destino.tipo === 'puntual' ? 'text-amber-600' : 'text-primary'}`}>
               {describirDestino(destino, getCatFromSettings(categoria, s)?.nombre ?? 'la categoría')}
             </p>
@@ -171,15 +229,39 @@ export default function ConsumoSheet({ open, onClose, existentes, categoriaInici
             <FieldLabel>Medio de pago</FieldLabel>
             <select value={medio} onChange={(e) => setMedio(e.target.value)} className={fieldClass}>
               <option value="">Sin indicar</option>
-              {tarjetas.map((t) => <option key={t.id} value={`t:${t.id}`}>{t.nombre}</option>)}
+              {tarjetasMedio.map((t) => <option key={t.id} value={`t:${t.id}`}>{t.nombre}</option>)}
               <option value="debito">Débito</option>
               <option value="efectivo">Efectivo</option>
               <option value="transferencia">Transferencia</option>
             </select>
           </div>
         </div>
+        {tarjetaSel && mesPago && !pagoAuto && (
+          <div>
+            <FieldLabel>Cuotas</FieldLabel>
+            <div className="flex gap-1.5">
+              {['1', '3', '6', '12', 'otra'].map((o) => (
+                <button key={o} type="button" onClick={() => { haptic('light'); setCuotas(o) }}
+                  className={`h-9 flex-1 rounded-xl text-[12.5px] font-semibold ${cuotas === o ? 'bg-primary text-white' : 'glass text-gray-700'}`}>
+                  {o === 'otra' ? 'Otra' : o === '1' ? '1 pago' : o}
+                </button>
+              ))}
+            </div>
+            {cuotas === 'otra' && (
+              <input inputMode="numeric" value={cuotasOtra} onChange={(e) => setCuotasOtra(e.target.value.replace(/\D/g, ''))}
+                placeholder="Cantidad de cuotas (2 a 60)" className={`${fieldClass} mt-1.5`} />
+            )}
+            <p className="mt-1 text-[11px] font-medium text-primary">
+              {enCuotas
+                ? `${nCuotas} cuotas de ${formatAmount(montoCuota, moneda)}, de ${monthLabel(mesPago)} a ${monthLabel(shiftMonth(mesPago, nCuotas - 1))}. Cada una se suma al pago de su mes.`
+                : `Se suma al pago de ${tarjetaSel.nombre} de ${monthLabel(mesPago)}.`}
+            </p>
+          </div>
+        )}
         <p className="text-[11px] text-gray-400 leading-relaxed">
-          Con tarjeta de crédito, se contrasta con el resumen cuando lo suba.
+          {enCuotas
+            ? 'Queda en Compras en cuotas y se contrasta con el resumen. En el análisis, las cuotas cuentan en la categoría de la tarjeta.'
+            : 'Con tarjeta de crédito, se contrasta con el resumen cuando lo suba.'}
         </p>
       </Sheet>
 

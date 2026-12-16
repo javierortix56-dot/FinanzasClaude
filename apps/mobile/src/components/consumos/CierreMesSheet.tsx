@@ -16,6 +16,7 @@ import { Currency, Settings } from '@finanzas/core/types'
 import Sheet from '@/components/ui/Sheet'
 import { Money } from '@/components/ui/AnimatedNumber'
 import { haptic } from '@/lib/haptics'
+import { celebrar } from '@/components/ui/Celebracion'
 
 const mesNombre = (m: string) => monthLabel(m).replace(/ de \d{4}$/, '')
 const ETIQUETA: Record<OpcionPropuesta, string> = { plan: 'Plan', real: 'Real', promedio: 'Prom. 4m' }
@@ -63,6 +64,7 @@ export default function CierreMesSheet({ mes, open, onClose }: { mes: string; op
       await fn()
       haptic('success')
       showToast(ok)
+      if (id === 'cerrar') celebrar(ok)
       await cargar()
     } catch (err) {
       showToast(`No se pudo: ${err instanceof Error ? err.message : String(err)}`, 'error')

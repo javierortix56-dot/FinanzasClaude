@@ -1,6 +1,7 @@
 import { supabase, SHARED_UUID } from './supabase'
 import { useTransactionStore } from '../store/useTransactionStore'
 import { Asignacion, Transaction } from '../types'
+import { reasignarAbonos } from './abonos'
 
 /**
  * Lee las asignaciones de un egreso desde children.
@@ -23,10 +24,19 @@ function readAsignaciones(extra: Record<string, any>, monto: number): Asignacion
   return []
 }
 
+/**
+ * Último `children` leído del servidor para cada movimiento. Permite editar en
+ * un solo viaje (sin leer antes la fila) sin perder claves que esta versión de
+ * la app no conoce.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const childrenConocidos = new Map<string, Record<string, any>>()
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function rowToTx(row: Record<string, any>): Transaction {
   const dateStr = row.date as string
   const extra = row.children ?? {}
+  if (row.id) childrenConocidos.set(row.id as string, extra)
   // DB may store 'inc'/'exp' (old app) or 'ingreso'/'egreso' (new)
   const rawType = row.type as string
   const tipo = rawType === 'inc' ? 'ingreso' : rawType === 'exp' ? 'egreso' : rawType as 'ingreso' | 'egreso'
@@ -86,18 +96,75 @@ export function txToRow(tx: Omit<Transaction, 'id'>) {
   }
 }
 
-export function subscribeToTransactions(
-  month: string,
-  callback: (txs: Transaction[]) => void
-): () => void {
+// ── Suscripción por mes ──────────────────────────────────────────────────────
+// La carga inicial trae el mes completo; después cada cambio en vivo se aplica
+// solo sobre el movimiento que cambió (antes se recargaba el mes entero). Los
+// cambios propios se muestran al instante y quedan "pendientes" hasta que el
+// servidor confirma, para que un evento de otro movimiento no los pise.
+
+interface SubMes {
+  start: string
+  end: string
+  actual: Transaction[] | null
+  emitir: () => void
+}
+
+const suscripciones = new Set<SubMes>()
+/** id → versión optimista (null = borrado) mientras el servidor no confirma */
+const pendientes = new Map<string, Transaction | null>()
+
+function rangoMes(month: string) {
   const [year, mon] = month.split('-').map(Number)
   const start = `${year}-${String(mon).padStart(2, '0')}-01`
   const lastDay = new Date(year, mon, 0).getDate()
   const end = `${year}-${String(mon).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+  return { start, end }
+}
+
+const fechaStr = (t: Transaction) => t.fecha.toDate().toISOString().slice(0, 10)
+
+/** Lista del mes con los cambios propios todavía sin confirmar encima */
+function conPendientes(sub: SubMes, lista: Transaction[]): Transaction[] {
+  if (pendientes.size === 0) return lista
+  const out = lista.filter((t) => !pendientes.has(t.id!))
+  for (const tx of pendientes.values()) {
+    if (!tx) continue
+    const f = fechaStr(tx)
+    if (f >= sub.start && f <= sub.end) out.push(tx)
+  }
+  return out
+}
+
+/** Aplica la versión confirmada de un movimiento (o su baja) a cada mes abierto */
+function aplicarConfirmado(id: string, tx: Transaction | null) {
+  for (const sub of suscripciones) {
+    if (!sub.actual) continue
+    const sin = sub.actual.filter((t) => t.id !== id)
+    const entra = tx && fechaStr(tx) >= sub.start && fechaStr(tx) <= sub.end
+    if (!entra && sin.length === sub.actual.length) continue
+    sub.actual = entra ? [...sin, tx!] : sin
+    sub.emitir()
+  }
+}
+
+function emitirTodas() {
+  for (const sub of suscripciones) sub.emitir()
+}
+
+export function subscribeToTransactions(
+  month: string,
+  callback: (txs: Transaction[]) => void
+): () => void {
+  const { start, end } = rangoMes(month)
 
   // Si la suscripción ya se limpió (p. ej. al cambiar de mes rápido), descartamos
   // un fetch en vuelo para no pisar el estado nuevo con datos viejos.
   let active = true
+  const sub: SubMes = {
+    start, end, actual: null,
+    emitir: () => { if (active && sub.actual) callback(conPendientes(sub, sub.actual)) },
+  }
+  suscripciones.add(sub)
 
   async function fetchAndNotify() {
     const { data, error } = await supabase
@@ -116,34 +183,101 @@ export function subscribeToTransactions(
       console.error('[transactions] fetch error:', error)
       return
     }
-    callback((data ?? []).map(rowToTx))
+    sub.actual = (data ?? []).map(rowToTx)
+    sub.emitir()
+  }
+
+  // Varios eventos seguidos (p. ej. la sincronización de pagos) → una sola recarga
+  let timer: ReturnType<typeof setTimeout> | null = null
+  function recargarPronto() {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { timer = null; fetchAndNotify() }, 300)
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function alCambiar(payload: { eventType: string; new: Record<string, any>; old: Record<string, any> }) {
+    if (!sub.actual) { recargarPronto(); return }
+    if (payload.eventType === 'DELETE') {
+      const id = payload.old?.id as string | undefined
+      if (!id) { recargarPronto(); return }
+      childrenConocidos.delete(id)
+      aplicarConfirmado(id, null)
+      return
+    }
+    const row = payload.new
+    if (!row?.id || !row.date) { recargarPronto(); return }
+    aplicarConfirmado(row.id as string, row.deleted_at ? null : rowToTx(row))
   }
 
   fetchAndNotify()
 
+  let conectado = false
   const channel = supabase
     .channel(`movimientos-${month}-${crypto.randomUUID()}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'movimientos' }, fetchAndNotify)
-    .subscribe()
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'movimientos' }, alCambiar)
+    .subscribe((status) => {
+      // Al reconectar (sin red, app en segundo plano) se pudieron perder eventos
+      if (status === 'SUBSCRIBED') {
+        if (conectado) recargarPronto()
+        conectado = true
+      }
+    })
 
-  return () => { active = false; supabase.removeChannel(channel) }
+  return () => {
+    active = false
+    if (timer) clearTimeout(timer)
+    suscripciones.delete(sub)
+    supabase.removeChannel(channel)
+  }
 }
 
+/** Movimiento como está ahora en pantalla (store o algún mes abierto) */
+function movimientoLocal(id: string): Transaction | undefined {
+  const pend = pendientes.get(id)
+  if (pend) return pend
+  const enStore = useTransactionStore.getState().transactions.find((t) => t.id === id)
+  if (enStore) return enStore
+  for (const sub of suscripciones) {
+    const t = sub.actual?.find((x) => x.id === id)
+    if (t) return t
+  }
+  return undefined
+}
+
+/**
+ * Guarda un movimiento nuevo. Se ve al instante: la promesa se resuelve cuando
+ * el servidor confirma, y si falla el movimiento desaparece y la promesa falla.
+ */
 export async function addTransaction(data: Omit<Transaction, 'id'>): Promise<string> {
   if (!data.categoria?.trim()) throw new Error('Falta la categoría')
-  const { data: row, error } = await supabase
-    .from('movimientos')
-    .insert(txToRow(data))
-    .select('id')
-    .single()
-
-  if (error) throw error
-  const id = row.id as string
-  // Optimista: reflejar el alta al instante; el realtime reconcilia después.
-  useTransactionStore.getState().upsertTransaction({ ...data, id })
-  return id
+  const id = crypto.randomUUID()
+  const tx: Transaction = { ...data, id }
+  const store = useTransactionStore.getState()
+  pendientes.set(id, tx)
+  store.upsertTransaction(tx)
+  emitirTodas()
+  try {
+    const { data: row, error } = await supabase
+      .from('movimientos')
+      .insert({ id, ...txToRow(data) })
+      .select('*')
+      .single()
+    if (error) throw error
+    pendientes.delete(id)
+    aplicarConfirmado(id, rowToTx(row))
+    return id
+  } catch (e) {
+    pendientes.delete(id)
+    useTransactionStore.getState().removeTransaction(id)
+    emitirTodas()
+    throw e
+  }
 }
 
+/**
+ * Edita un movimiento. El cambio se ve al instante y se guarda en un solo viaje;
+ * si el servidor falla, se vuelve a la versión anterior y la promesa falla.
+ */
 export async function updateTransaction(id: string, data: Partial<Omit<Transaction, 'id'>>) {
   if (data.categoria !== undefined && !data.categoria.trim()) throw new Error('Falta la categoría')
   const partial: Record<string, unknown> = {}
@@ -176,28 +310,68 @@ export async function updateTransaction(id: string, data: Partial<Omit<Transacti
   if (data.montoPlanificado !== undefined) childrenFields.montoPlanificado = data.montoPlanificado
   if (data.noPlanificado !== undefined) childrenFields.noPlanificado = data.noPlanificado
 
+  const previo = movimientoLocal(id)
+  const conocidos = childrenConocidos.get(id)
+  const usarLocal = Object.keys(childrenFields).length === 0 || conocidos !== undefined
+
+  let patch: Partial<Omit<Transaction, 'id'>> = data
   if (Object.keys(childrenFields).length > 0) {
-    const { data: current } = await supabase
-      .from('movimientos').select('children').eq('id', id).single()
+    // Sin copia local de children (raro): se lee la fila antes, como antes
+    const current = usarLocal
+      ? { children: conocidos }
+      : (await supabase.from('movimientos').select('children').eq('id', id).single()).data
+    // Un pago de tarjeta con abonos: si se cambian sus ingresos desde afuera
+    // (pantalla de asignaciones, auto-asignar, deshacer), los abonos se reparten
+    // entre los ingresos nuevos para que la sincronización no los revierta.
+    const pago = current?.children?.pagoTarjeta
+    if (data.asignaciones !== undefined && data.pagoTarjeta === undefined && Array.isArray(pago?.abonos)) {
+      const pagoTarjeta = { ...pago, abonos: reasignarAbonos(pago.abonos, data.asignaciones) }
+      childrenFields.pagoTarjeta = pagoTarjeta
+      patch = { ...data, pagoTarjeta }
+    }
     partial.children = { ...(current?.children ?? {}), ...childrenFields }
   }
 
-  const { error } = await supabase.from('movimientos').update(partial).eq('id', id)
-  if (error) throw error
-  // Optimista: mergear los cambios en el store (re-ubica de mes si cambió la fecha)
-  useTransactionStore.getState().patchTransaction(id, data)
+  // Optimista: el cambio se ve antes de que responda el servidor
+  if (previo) {
+    pendientes.set(id, { ...previo, ...patch })
+    useTransactionStore.getState().upsertTransaction({ ...previo, ...patch })
+    emitirTodas()
+  }
+  try {
+    const { data: row, error } = await supabase.from('movimientos').update(partial).eq('id', id).select('*').single()
+    if (error) throw error
+    pendientes.delete(id)
+    const confirmado = rowToTx(row)
+    useTransactionStore.getState().upsertTransaction(confirmado)
+    aplicarConfirmado(id, confirmado)
+  } catch (e) {
+    pendientes.delete(id)
+    if (previo) useTransactionStore.getState().upsertTransaction(previo)
+    emitirTodas()
+    throw e
+  }
 }
 
 export async function deleteTransaction(id: string) {
   // Optimista: sacar del store antes del roundtrip; si falla, el realtime
   // (o el catch del caller) lo repone al reconciliar.
+  const previo = movimientoLocal(id)
+  pendientes.set(id, null)
   useTransactionStore.getState().removeTransaction(id)
+  emitirTodas()
   // Soft delete to match existing data pattern
   const { error } = await supabase
     .from('movimientos')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', id)
-  if (error) throw error
+  pendientes.delete(id)
+  if (error) {
+    if (previo) useTransactionStore.getState().upsertTransaction(previo)
+    emitirTodas()
+    throw error
+  }
+  aplicarConfirmado(id, null)
 }
 
 /** Deshace un soft delete (botón "Deshacer"): vuelve a mostrar el movimiento. */
@@ -205,6 +379,7 @@ export async function restoreTransaction(tx: Transaction) {
   useTransactionStore.getState().upsertTransaction(tx)
   const { error } = await supabase.from('movimientos').update({ deleted_at: null }).eq('id', tx.id!)
   if (error) throw error
+  aplicarConfirmado(tx.id!, tx)
 }
 
 /** Igual que restoreTransaction, para varios movimientos a la vez. */
@@ -214,13 +389,23 @@ export async function restoreTransactions(txs: Transaction[]) {
   txs.forEach((t) => store.upsertTransaction(t))
   const { error } = await supabase.from('movimientos').update({ deleted_at: null }).in('id', txs.map((t) => t.id!))
   if (error) throw error
+  txs.forEach((t) => aplicarConfirmado(t.id!, t))
 }
 
 export async function markEjecutado(id: string, ejecutado: boolean) {
   // Optimista: el check cambia al instante
+  const previo = movimientoLocal(id)
+  if (previo) pendientes.set(id, { ...previo, ejecutado })
   useTransactionStore.getState().patchTransaction(id, { ejecutado })
+  emitirTodas()
   const { error } = await supabase.from('movimientos').update({ executed: ejecutado }).eq('id', id)
-  if (error) throw error
+  pendientes.delete(id)
+  if (error) {
+    if (previo) useTransactionStore.getState().upsertTransaction(previo)
+    emitirTodas()
+    throw error
+  }
+  if (previo) aplicarConfirmado(id, { ...previo, ejecutado })
 }
 
 export async function deleteMonthTransactions(month: string): Promise<number> {

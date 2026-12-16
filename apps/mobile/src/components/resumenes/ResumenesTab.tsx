@@ -12,7 +12,7 @@ import { useResumenes } from '@finanzas/core/lib/useResumenes'
 import { categoriasDeGasto, usuarioId } from '@finanzas/core/lib/resumenes'
 import { GrupoComercio } from '@finanzas/core/lib/comercioReglas'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
-import { getCatFromSettings, monthLabel } from '@finanzas/core/lib/constants'
+import { formatPct, getCatFromSettings, monthLabel, fechaCorta } from '@finanzas/core/lib/constants'
 import { CompraCuotas, Currency, Resumen, Settings, Tarjeta } from '@finanzas/core/types'
 import { AnalisisPeriodo, CompromisoMes, ETIQUETA_CARGO, Suscripcion, categoriasSuscripcion, conciliacion, mesCorto, montoCorto } from '@finanzas/core/lib/resumenAnalisis'
 import { toBase } from '@finanzas/core/lib/currency'
@@ -31,8 +31,6 @@ const ACCEPT = '.pdf,.csv,.txt,.xlsx,application/pdf,text/csv'
 /** "octubre de 2026" → "Octubre de 2026" */
 const mesLabel = (p: string) => { const l = monthLabel(p); return l.charAt(0).toUpperCase() + l.slice(1) }
 
-const fechaCorta = (iso: string) =>
-  new Date(iso + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
 
 const pctFmt = (n: number) => `${n.toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`
 
@@ -156,7 +154,7 @@ export default function ResumenesTab() {
                 <>
                   <p className="mb-1.5 rounded-2xl bg-amber-500/10 px-3 py-2.5 text-xs text-gray-700 leading-relaxed">
                     <b>{a.hormiga.cantidad} compras</b> por <b><Money value={a.hormiga.totalBase} currency={base} animated={false} /></b>:
-                    el {a.hormiga.pctDelPeriodo.toFixed(1)}% del mes (≈ <Money value={a.hormiga.anualBase} currency={base} animated={false} /> al año).
+                    el {formatPct(a.hormiga.pctDelPeriodo)} del mes (≈ <Money value={a.hormiga.anualBase} currency={base} animated={false} /> al año).
                   </p>
                   {a.hormiga.comercios.slice(0, 5).map((c) => (
                     <Fila key={c.clave} titulo={c.comercio} meta={`${c.veces} ${c.veces === 1 ? 'compra' : 'compras'}`}
@@ -212,7 +210,7 @@ export default function ResumenesTab() {
           {a.cargos.items.length > 0 && (
             <Card title="Impuestos y cargos" delay={0.24}>
               <p className="mb-2 text-xs text-gray-500 leading-relaxed">
-                <b className="text-gray-900"><Money value={a.cargos.totalBase} currency={base} /></b> además de los consumos ({a.cargos.pctDelTotal.toFixed(1)}% de lo cobrado)
+                <b className="text-gray-900"><Money value={a.cargos.totalBase} currency={base} /></b> además de los consumos ({formatPct(a.cargos.pctDelTotal)} de lo cobrado)
               </p>
               <div className="grid grid-cols-2 gap-1.5">
                 {a.cargos.porTipo.map((t) => (
@@ -241,6 +239,7 @@ export default function ResumenesTab() {
           <div id="r-contraste" className="scroll-mt-12 space-y-3">{r.conciliaciones.map((c) => (
             <ConciliacionCard key={c.resumen.id} c={c} tarjetas={s.tarjetas ?? []}
               onElegir={(id) => r.elegirTarjeta(c.resumen.emisor, id)}
+              onCrear={() => { haptic('success'); return r.crearTarjeta(c.resumen.emisor) }}
               onPasar={(cs, t) => { haptic('success'); return r.pasarConsumos(cs, t) }} />
           ))}</div>
         </>
@@ -327,9 +326,10 @@ function Vacio({ texto, ok }: { texto: string; ok?: boolean }) {
 const signo = (n: number) => (n > 0 ? '+' : '')
 const pctTxt = (n: number | null) => (n === null ? '—' : `${signo(n)}${n.toFixed(0)}%`)
 
-function ConciliacionCard({ c, tarjetas, onElegir, onPasar }: {
+function ConciliacionCard({ c, tarjetas, onElegir, onCrear, onPasar }: {
   c: ConciliacionResumen; tarjetas: Tarjeta[]
   onElegir: (tarjetaId: string) => void
+  onCrear: () => Promise<void>
   onPasar: (cs: GastoRegistrado[], t: Tarjeta) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
@@ -342,9 +342,20 @@ function ConciliacionCard({ c, tarjetas, onElegir, onPasar }: {
       <p className="-mt-1 mb-2 text-[11px] text-gray-500 leading-relaxed">
         Control de lo que registró con la tarjeta (a mano, ticket o captura) contra el resumen. No agrega nada: el gasto ya lo cubre el pago de la tarjeta.
       </p>
-      {tarjetas.length === 0 ? (
-        <Vacio texto="Cree la tarjeta en Ajustes → Tarjetas de crédito para contrastar." />
-      ) : (
+      {!t && (
+        <div className="mb-2 rounded-xl bg-amber-500/[0.08] ring-1 ring-amber-500/25 px-3 py-2">
+          <p className="text-[11.5px] text-gray-700 leading-snug">
+            {tarjetas.length === 0
+              ? <>No hay tarjetas en la app.</>
+              : <>Ninguna tarjeta de la app es <b>{c.resumen.emisor}</b>. Elija una abajo solo si es la misma tarjeta con otro nombre.</>}
+          </p>
+          <button disabled={busy} onClick={() => correr(onCrear)}
+            className="mt-1.5 h-8 px-3 rounded-lg bg-primary text-white text-[12px] font-semibold disabled:opacity-50">
+            Crear la tarjeta {c.resumen.emisor}
+          </button>
+        </div>
+      )}
+      {tarjetas.length === 0 ? null : (
         <>
           <div className="flex items-center justify-between gap-2 pb-1">
             <span className="text-xs text-gray-500">Tarjeta en la app</span>
@@ -572,7 +583,7 @@ function FinanciacionCard({ f, base }: { f: AnalisisFinanciacion; base: Currency
         <>
           <p className="text-[20px] font-bold text-rose-500"><Money value={a.totalBase} currency={base} /></p>
           <p className="text-[11px] text-gray-500">
-            en intereses e IVA este mes ({a.pctDelResumen.toFixed(1)}% de lo cobrado) · a este ritmo ≈ <Money value={a.totalBase * 12} currency={base} animated={false} /> al año
+            en intereses e IVA este mes ({formatPct(a.pctDelResumen)} de lo cobrado) · a este ritmo ≈ <Money value={a.totalBase * 12} currency={base} animated={false} /> al año
           </p>
           <div className="mt-2">
             {a.interesesBase > 0 && <Fila titulo="Intereses del saldo" meta="renglón del banco" derecha={<p className="text-[13px] font-bold text-gray-900"><Money value={a.interesesBase} currency={base} animated={false} /></p>} />}

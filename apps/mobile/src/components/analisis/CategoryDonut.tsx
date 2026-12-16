@@ -155,7 +155,7 @@ export default function CategoryDonut({ transactions, settings, monedaBase }: Pr
     ? centerSlice.nombre
     : groupSlice
       ? groupSlice.nombre
-      : (tipoTab === 'egreso' ? 'Total gastos' : 'Total ingresos')
+      : (tipoTab === 'egreso' ? 'Gasto por categoría' : 'Total ingresos')
 
   function fmtShort(n: number) {
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`

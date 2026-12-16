@@ -6,20 +6,25 @@
 // tarjeta y moneda). Ese pago se asigna a un ingreso como cualquier egreso.
 //
 // Pago del mes M = consumos de M−1 + cuotas que vencen en M + lo que quedó
-// sin pagar del pago de M−1. El monto del movimiento es el abono: por defecto
-// el total; si se abona menos, la diferencia pasa al pago de M+1 (sin intereses).
+// sin pagar del pago de M−1. El monto del movimiento es lo que se abona: por
+// defecto el total; si se abona menos, la diferencia pasa al pago de M+1 (con
+// intereses estimados según la tasa del resumen). El abono puede ser una lista
+// de abonos (pagoTarjeta.abonos), cada uno con fecha, monto, ingreso y si ya se
+// pagó: así se paga en partes y en varios movimientos dentro del mes.
 //
 // Para no contar dos veces el mismo dinero:
 //   - caja / balance / ingresos: cuentan los pagos, no los consumos con tarjeta
 //   - análisis por categoría y presupuestos: cuentan los consumos, no los pagos
 import { supabase } from './supabase'
+import { agruparAbonos, fusionarAbonos } from './abonos'
 import { rowToTx, txToRow } from './transactions'
 import { fetchCuotas, cuotaEnMes, updateCompraCuotas } from './cuotas'
 import { updateSettings } from './settings'
+import { toBase, txMonth } from './currency'
 import { shiftMonth, getCurrentMonth, getParentGroup } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
 import { useTransactionStore } from '../store/useTransactionStore'
-import { Asignacion, CompraCuotas, Currency, PagoTarjeta, ResumenDetalle, Settings, Tarjeta, Transaction } from '../types'
+import { AbonoTarjeta, Asignacion, CompraCuotas, Currency, PagoTarjeta, ResumenDetalle, Settings, Tarjeta, Transaction } from '../types'
 
 /** Categoría fija de los pagos de tarjeta (no aparece en los selectores) */
 export const CATEGORIA_PAGO_TARJETA = 'pago_tarjeta'
@@ -80,20 +85,198 @@ export function aCategorias(txs: Transaction[]): Transaction[] {
 }
 
 /**
- * Egreso que todavía necesita un ingreso de respaldo: no está asignado a un
- * ingreso existente, no va a una tarjeta y tiene algo que pagar.
+ * Lo que a un egreso le falta asignar, en su moneda: el monto menos lo asignado
+ * a ingresos que existen. Si se dividió y solo una parte tiene ingreso, el resto
+ * sigue pendiente (no desaparece). 0 para ingresos y consumos con tarjeta.
+ */
+export function faltaAsignar(t: Transaction, ingresoIds: ReadonlySet<string | undefined>): number {
+  if (t.tipo !== 'egreso' || esConsumoTarjeta(t) || t.monto <= 0) return 0
+  const asignado = t.asignaciones.filter((a) => ingresoIds.has(a.ingresoId)).reduce((x, a) => x + a.monto, 0)
+  const falta = r2(t.monto - asignado)
+  return falta > 0.005 ? falta : 0
+}
+
+/** faltaAsignar en la moneda base, con la cotización del mes del egreso */
+export function faltaAsignarBase(t: Transaction, ingresoIds: ReadonlySet<string | undefined>, base: Currency, s: Settings): number {
+  const falta = faltaAsignar(t, ingresoIds)
+  return falta > 0 ? toBase(falta, t.moneda, base, s, txMonth(t)) : 0
+}
+
+/**
+ * Egreso que todavía necesita un ingreso de respaldo, del todo o en parte: no va
+ * a una tarjeta, tiene algo que pagar y lo asignado no cubre su monto.
  */
 export function necesitaRespaldo(t: Transaction, ingresoIds: ReadonlySet<string | undefined>): boolean {
-  return t.tipo === 'egreso'
-    && !esConsumoTarjeta(t)
-    && t.monto > 0
-    && !t.asignaciones.some((a) => ingresoIds.has(a.ingresoId))
+  return faltaAsignar(t, ingresoIds) > 0
 }
 
 /** Lo que el pago deja para el mes siguiente */
 export function saldoQuePasa(t: Transaction): number {
   return t.pagoTarjeta ? r2(t.pagoTarjeta.total - t.monto) : 0
 }
+
+// ── Abonos ───────────────────────────────────────────────────────────────────
+
+export const totalAbonos = (abonos: AbonoTarjeta[]) => r2(abonos.reduce((s, a) => s + a.monto, 0))
+export const totalPagado = (abonos: AbonoTarjeta[]) => r2(abonos.filter((a) => a.pagado).reduce((s, a) => s + a.monto, 0))
+
+/** El pago queda pagado cuando todos sus abonos se pagaron (y hay algo abonado) */
+export const abonosCompletos = (abonos: AbonoTarjeta[]) => abonos.length > 0 && abonos.every((a) => a.pagado)
+
+/** De qué ingresos sale el pago: la suma de los abonos por ingreso */
+export function asignacionesDeAbonos(abonos: AbonoTarjeta[]): Asignacion[] {
+  const por = new Map<string, number>()
+  for (const a of abonos) if (a.ingresoId && a.monto > 0) por.set(a.ingresoId, (por.get(a.ingresoId) ?? 0) + a.monto)
+  return [...por].map(([ingresoId, monto]) => ({ ingresoId, monto: r2(monto) }))
+}
+
+export const nuevoIdAbono = () => `ab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+const isoDia = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/**
+ * Los abonos de un pago. Los pagos guardados antes de que existieran los abonos
+ * se leen como abonos implícitos: uno por ingreso asignado (y lo que no tiene
+ * ingreso aparte), con la fecha del pago y su estado de pagado.
+ */
+export function abonosDe(tx: Transaction): AbonoTarjeta[] {
+  const p = tx.pagoTarjeta
+  if (p?.abonos) return p.abonos
+  if (tx.monto <= 0) return []
+  const fecha = isoDia(tx.fecha.toDate())
+  const asig = tx.asignaciones.filter((a) => a.monto > 0)
+  const out: AbonoTarjeta[] = asig.map((a, i) => ({ id: `ab_implicito_${i}`, fecha, monto: r2(a.monto), ingresoId: a.ingresoId, pagado: tx.ejecutado }))
+  const resto = r2(tx.monto - asig.reduce((s, a) => s + a.monto, 0))
+  if (resto > 0.005) out.push({ id: `ab_implicito_${asig.length}`, fecha, monto: resto, ingresoId: null, pagado: tx.ejecutado })
+  return out
+}
+
+/**
+ * Guarda la lista de abonos de un pago: el monto del movimiento pasa a ser la
+ * suma, los ingresos salen de cada abono y queda pagado cuando se pagaron todos.
+ * Lo que falta para el total pasa al pago del mes siguiente (en la sincronización).
+ */
+export async function guardarAbonos(tx: Transaction, abonos: AbonoTarjeta[]): Promise<void> {
+  const p = tx.pagoTarjeta
+  if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
+  // Las partes de un abono que vuelven a quedar en el mismo ingreso (o las dos
+  // sin asignar) se unen en un solo abono
+  const limpios = fusionarAbonos(abonos.filter((a) => a.monto > 0))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha))
+  const monto = totalAbonos(limpios)
+  const asignaciones = asignacionesDeAbonos(limpios)
+  const ejecutado = abonosCompletos(limpios)
+  const pagoTarjeta: PagoTarjeta = { ...p, abonos: limpios, abonoManual: Math.abs(monto - p.total) > 0.005 }
+  const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
+  const { error } = await supabase.from('movimientos').update({
+    amount: monto,
+    orig_amt: monto,
+    executed: ejecutado,
+    children: {
+      ...(current?.children ?? {}),
+      pagoTarjeta,
+      asignaciones,
+      asignadoA: asignaciones[0]?.ingresoId ?? null,
+    },
+  }).eq('id', tx.id)
+  if (error) throw error
+  useTransactionStore.getState().patchTransaction(tx.id, { monto, pagoTarjeta, asignaciones, ejecutado })
+  programarSyncPagos(0)
+}
+
+// ── Filas por abono ──────────────────────────────────────────────────────────
+
+const diaLocal = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+/**
+ * Parte cada pago de tarjeta con dos o más abonos en una fila por abono, para
+ * listarlos como movimientos: cada fila tiene su monto, su fecha, su estado
+ * (pagado o pendiente) y su ingreso. Solo es de pantalla: en la base el pago
+ * sigue siendo un movimiento (lo mantiene la sincronización de tarjetas).
+ * Los demás movimientos pasan sin cambios.
+ */
+export function dividirPorAbonos(txs: Transaction[]): Transaction[] {
+  const out: Transaction[] = []
+  for (const t of txs) {
+    // Abonos que no se distinguen (mismo día, estado e ingreso) van en una sola fila
+    const abonos = t.pagoTarjeta && t.id ? agruparAbonos(abonosDe(t)) : []
+    if (abonos.length < 2) { out.push(t); continue }
+    const ordenados = [...abonos].sort((a, b) => a.fecha.localeCompare(b.fecha))
+    ordenados.forEach((a, i) => {
+      const fecha = diaLocal(a.fecha)
+      out.push({
+        ...t,
+        id: `${t.id}~${a.id}`,
+        monto: a.monto,
+        fecha: { toDate: () => new Date(fecha) },
+        ejecutado: a.pagado,
+        asignaciones: a.ingresoId ? [{ ingresoId: a.ingresoId, monto: a.monto }] : [],
+        abonoDe: { pagoId: t.id!, abonoId: a.id, abonoIds: a.ids, n: i + 1, de: ordenados.length },
+      })
+    })
+  }
+  return out
+}
+
+/** El movimiento real detrás de una fila (la fila misma si no es de un abono) */
+export function movimientoDeFila(t: Transaction, txs: Transaction[]): Transaction {
+  if (!t.abonoDe) return t
+  return txs.find((x) => x.id === t.abonoDe!.pagoId) ?? t
+}
+
+/** Sufijo para el nombre de una fila de abono: " · 1/2" */
+export const etiquetaAbono = (t: Transaction) => (t.abonoDe ? ` · ${t.abonoDe.n}/${t.abonoDe.de}` : '')
+
+/** Abonos para guardar: los implícitos (pagos viejos) reciben un id propio */
+const conIdsPropios = (abonos: AbonoTarjeta[]) =>
+  abonos.map((a) => (a.id.startsWith('ab_implicito') ? { ...a, id: nuevoIdAbono() } : a))
+
+/** Alterna pagado/pendiente de un abono desde su fila */
+export async function alternarAbono(fila: Transaction, txs: Transaction[]): Promise<void> {
+  const pago = movimientoDeFila(fila, txs)
+  if (!fila.abonoDe || pago === fila) throw new Error('No es la fila de un abono')
+  const ids = new Set(fila.abonoDe.abonoIds ?? [fila.abonoDe.abonoId])
+  await guardarAbonos(pago, conIdsPropios(abonosDe(pago).map((a) => (ids.has(a.id) ? { ...a, pagado: !a.pagado } : a))))
+}
+
+/**
+ * Cambia el ingreso de varias filas de abono (asignar, reasignar o desasignar
+ * desde la pantalla de asignaciones). Devuelve cómo deshacerlo.
+ */
+export async function asignarFilasDeAbono(
+  cambios: { fila: Transaction; ingresoId: string | null }[],
+  txs: Transaction[],
+): Promise<() => Promise<void>> {
+  const porPago = new Map<string, Map<string, string | null>>()
+  for (const { fila, ingresoId } of cambios) {
+    if (!fila.abonoDe) continue
+    const m = porPago.get(fila.abonoDe.pagoId) ?? new Map()
+    for (const id of fila.abonoDe.abonoIds ?? [fila.abonoDe.abonoId]) m.set(id, ingresoId)
+    porPago.set(fila.abonoDe.pagoId, m)
+  }
+  const previos: { pago: Transaction; abonos: AbonoTarjeta[] }[] = []
+  for (const [pagoId, m] of porPago) {
+    const pago = txs.find((x) => x.id === pagoId)
+    if (!pago) continue
+    const antes = conIdsPropios(abonosDe(pago))
+    previos.push({ pago, abonos: antes })
+    const ids = abonosDe(pago).map((a) => a.id)
+    await guardarAbonos(pago, antes.map((a, i) => (m.has(ids[i]) ? { ...a, ingresoId: m.get(ids[i]) ?? null } : a)))
+  }
+  return async () => {
+    for (const { pago, abonos } of previos) {
+      const actual = useTransactionStore.getState().transactions.find((x) => x.id === pago.id) ?? pago
+      await guardarAbonos(actual, abonos)
+    }
+  }
+}
+
+/** Vencimiento del pago (YYYY-MM-DD) si se conoce por un resumen */
+export const vencimientoDe = (p: PagoTarjeta) => p.resumen?.vencimiento ?? null
 
 export function tarjetaDe(id: string | null | undefined, s: Settings | null): Tarjeta | undefined {
   return id ? s?.tarjetas?.find((t) => t.id === id) : undefined
@@ -124,10 +307,59 @@ export function categoriaPagoDe(t: Tarjeta, s: Settings): string | null {
   return null
 }
 
-/** El resumen corresponde a la tarjeta (mismo nombre, en cualquier orden: "Visa BBVA" = "BBVA Visa") */
-function resumenEsDe(emisor: string, t: Tarjeta): boolean {
-  const palabras = (x: string) => normalizar(x).split(/[^a-z0-9]+/).filter((w) => w.length >= 3).sort().join(' ')
-  return palabras(emisor) === palabras(t.nombre)
+/**
+ * El resumen corresponde a la tarjeta: el emisor indicado en la tarjeta o, sin
+ * él, el mismo nombre en cualquier orden, aceptando palabras abreviadas
+ * ("Visa BBVA" = "BBVA Visa", "BBVA Master" = "BBVA Mastercard").
+ */
+export function resumenEsDe(emisor: string, t: Tarjeta): boolean {
+  const palabras = (x: string) => normalizar(x).split(/[^a-z0-9]+/).filter((w) => w.length >= 3)
+  const e = palabras(emisor)
+  if (t.emisorResumen?.trim()) return e.slice().sort().join(' ') === palabras(t.emisorResumen).sort().join(' ')
+  const n = palabras(t.nombre)
+  if (e.length === 0 || n.length === 0) return false
+  return n.every((w) => e.some((x) => x.startsWith(w))) && e.every((x) => n.some((w) => x.startsWith(w)))
+}
+
+/** Tarjeta cuyo pago se planifica con esta categoría (p. ej. Deudas › BBVA Visa) */
+export function tarjetaDeCategoriaPago(categoria: string | null | undefined, s: Settings | null): Tarjeta | undefined {
+  if (!categoria || !s) return undefined
+  return (s.tarjetas ?? []).find((t) => categoriaPagoDe(t, s) === categoria)
+}
+
+/**
+ * La categoría es el pago de una deuda: el pago de una tarjeta configurada o una
+ * categoría del grupo "Deudas" (p. ej. una tarjeta que se carga a mano)
+ */
+export function esPagoDeDeuda(categoria: string | null | undefined, s: Settings | null): boolean {
+  if (!categoria || !s) return false
+  if (tarjetaDeCategoriaPago(categoria, s)) return true
+  const g = s.categoriasGasto.find((x) => x.id === categoria) ?? getParentGroup(categoria, s.categoriasGasto)
+  return !!g && normalizar(g.nombre).startsWith('deuda')
+}
+
+const diasDelMes = (mes: string) => new Date(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0).getDate()
+
+/**
+ * Mes del pago en que entra un consumo hecho el `fecha` (YYYY-MM-DD): el mes
+ * siguiente; con día de cierre, si la compra es posterior al cierre, el subsiguiente.
+ */
+export function mesPagoDeConsumo(fecha: string, t?: Tarjeta | null): string {
+  const mes = fecha.slice(0, 7)
+  const cierre = t?.diaCierre ? Math.min(t.diaCierre, diasDelMes(mes)) : null
+  const despues = cierre !== null && Number(fecha.slice(8, 10)) > cierre
+  return shiftMonth(mes, despues ? 2 : 1)
+}
+
+/** Rango de fechas (YYYY-MM-DD) de los consumos que entran en el pago de `mes` */
+export function periodoDeConsumos(mes: string, t?: Tarjeta | null): { desde: string; hasta: string } {
+  const previo = shiftMonth(mes, -1)
+  if (!t?.diaCierre) return { desde: `${previo}-01`, hasta: `${previo}-${String(diasDelMes(previo)).padStart(2, '0')}` }
+  const anterior = shiftMonth(previo, -1)
+  const cierreAnt = Math.min(t.diaCierre, diasDelMes(anterior))
+  const cierre = Math.min(t.diaCierre, diasDelMes(previo))
+  const desde = cierreAnt >= diasDelMes(anterior) ? `${previo}-01` : `${anterior}-${String(cierreAnt + 1).padStart(2, '0')}`
+  return { desde, hasta: `${previo}-${String(cierre).padStart(2, '0')}` }
 }
 
 // ── Sincronización de pagos ──────────────────────────────────────────────────
@@ -137,6 +369,11 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const monthOf = (t: Transaction) => {
   const d = t.fecha.toDate()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+const dayOf = (t: Transaction) => {
+  const d = t.fecha.toDate()
+  return `${monthOf(t)}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 const maxMes = (...ms: (string | undefined)[]) =>
@@ -162,12 +399,28 @@ function reescalar(asig: Asignacion[], monto: number): Asignacion[] {
   })
 }
 
-function fechaPago(mes: string) {
-  return { toDate: () => new Date(`${mes}-${String(DIA_PAGO).padStart(2, '0')}T12:00:00`) }
+/** Fecha del pago: el vencimiento del resumen si cae en ese mes; si no, el día de vencimiento de la tarjeta (o el 10) */
+function fechaPago(mes: string, vencimiento?: string | null, diaVencimiento?: number) {
+  const diaFijo = Math.min(diaVencimiento || DIA_PAGO, diasDelMes(mes))
+  const dia = vencimiento && vencimiento.slice(0, 7) === mes ? vencimiento.slice(0, 10) : `${mes}-${String(diaFijo).padStart(2, '0')}`
+  return { toDate: () => new Date(`${dia}T12:00:00`) }
 }
 
 function descripcionPago(t: Tarjeta, moneda: Currency) {
   return `Pago ${t.nombre}${moneda !== 'ARS' ? ` (${moneda})` : ''}`
+}
+
+/**
+ * JSON con las claves ordenadas: la base (jsonb) guarda las claves en otro
+ * orden, y comparar con JSON.stringify daba siempre distinto. Eso reescribía
+ * los pagos en cada sincronización y el realtime volvía a disparar otra.
+ */
+function canonico(v: unknown): string {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]]))
+      : x,
+  ) ?? 'null'
 }
 
 function mismoPago(a: Transaction, b: Transaction): boolean {
@@ -177,8 +430,9 @@ function mismoPago(a: Transaction, b: Transaction): boolean {
     && a.categoria === b.categoria
     && monthOf(a) === monthOf(b)
     && a.fecha.toDate().getDate() === b.fecha.toDate().getDate()
-    && JSON.stringify(a.pagoTarjeta) === JSON.stringify(b.pagoTarjeta)
-    && JSON.stringify(a.asignaciones) === JSON.stringify(b.asignaciones)
+    && canonico(a.pagoTarjeta) === canonico(b.pagoTarjeta)
+    && canonico(a.asignaciones ?? []) === canonico(b.asignaciones ?? [])
+    && a.ejecutado === b.ejecutado
 }
 
 export interface DatosPagos {
@@ -203,8 +457,10 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
   const mesVto = (r: { detalle: ResumenDetalle | null }) => r.detalle?.fechaVencimiento?.slice(0, 7) ?? null
   const hasta = maxMes(
     shiftMonth(maxMes(hoy, mesVisto), 1),
-    ...consumos.map((c) => shiftMonth(monthOf(c), 1)),
+    ...consumos.map((c) => mesPagoDeConsumo(dayOf(c), tarjetaDe(c.tarjetaId, s))),
     ...pagos.map((p) => p.pagoTarjeta!.mes),
+    // Compras reales con tarjeta: una compra después del cierre se paga dos meses después
+    ...reales.map((c) => mesPagoDeConsumo(c.fecha.slice(0, 10), tarjetaDe(c.tarjeta_id, s))),
   )
 
   const clave = (tarjetaId: string, mes: string, moneda: string) => `${tarjetaId}|${mes}|${moneda}`
@@ -240,23 +496,26 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
     ])
     const desde = minMes(
       t.desde,
-      ...misConsumos.map((c) => shiftMonth(monthOf(c), 1)),
+      ...misConsumos.map((c) => mesPagoDeConsumo(dayOf(c), t)),
       ...misPagos.map((p) => p.pagoTarjeta!.mes),
-      ...misReales.map((c) => shiftMonth(c.fecha.slice(0, 7), 1)),
+      ...misReales.map((c) => mesPagoDeConsumo(c.fecha.slice(0, 10), t)),
       // Solo el mes en curso en adelante: la historia no se reescribe
       ...misResumenes.map((r) => mesVto(r)!).filter((m) => m >= hoy),
     )
 
-    /** Lo usado con la tarjeta en `previo`: real por categoría cuando hay consumos registrados */
-    const usadoEn = (previo: string, moneda: Currency): number => {
+    /**
+     * Lo usado con la tarjeta que entra en el pago de `mes` (consumos de `previo`,
+     * o del período de cierre): real por categoría cuando hay consumos registrados
+     */
+    const usadoEn = (mes: string, previo: string, moneda: Currency): number => {
       const plan = new Map<string, number>()
       for (const c of misConsumos) {
-        if (c.moneda !== moneda || monthOf(c) !== previo) continue
+        if (c.moneda !== moneda || mesPagoDeConsumo(dayOf(c), t) !== mes) continue
         plan.set(c.categoria, (plan.get(c.categoria) ?? 0) + c.monto)
       }
       const real = new Map<string, number>()
       for (const c of misReales) {
-        if (c.moneda !== moneda || c.fecha.slice(0, 7) !== previo) continue
+        if (c.moneda !== moneda || mesPagoDeConsumo(c.fecha.slice(0, 10), t) !== mes) continue
         const g = getParentGroup(c.categoria, s.categoriasGasto)
         const k = plan.has(c.categoria) || !g || !plan.has(g.id) ? c.categoria : g.id
         real.set(k, (real.get(k) ?? 0) + Number(c.monto))
@@ -291,7 +550,7 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
           continue
         }
 
-        const consumosMes = usadoEn(previo, moneda)
+        const consumosMes = usadoEn(mes, previo, moneda)
         // Cuotas: el cuadro "cuotas a vencer" del último resumen anterior (dato del
         // banco; el mes del cuadro es el del cierre, se paga al mes siguiente). Sin
         // cuadro, las cuotas cargadas a mano con el nombre de la tarjeta.
@@ -330,12 +589,14 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
         // si el resumen trae más, la diferencia pasa al mes siguiente. El total es una
         // estimación (o el saldo del resumen): se puede pagar más, y eso no se recorta.
         const recienUnida = !!manualDelMes && actual === manualDelMes && !manualDelMes.pagoTarjeta
-        const manual = recienUnida || !!actual?.pagoTarjeta?.abonoManual
-        const abono = manual ? Math.max(actual!.monto, 0) : total
+        // Con abonos cargados, el pago es su suma (aunque la lista esté vacía: no se abona nada)
+        const abonos = actual?.pagoTarjeta?.abonos
+        const manual = !!abonos || recienUnida || !!actual?.pagoTarjeta?.abonoManual
+        const abono = abonos ? totalAbonos(abonos) : manual ? Math.max(actual!.monto, 0) : total
         const pasa = r2(Math.max(total - abono, 0))
         // Lo que pasa genera intereses: con la tasa del resumen (TEM + IVA), estimados
         const temUltimo = [...misResumenes].sort((a, b) => b.periodo.localeCompare(a.periodo)).find((r) => r.detalle?.tem != null)?.detalle?.tem ?? null
-        const tem = resumen?.detalle?.tem ?? temUltimo
+        const tem = resumen?.detalle?.tem ?? temUltimo ?? (t.temDefecto || null)
         const intereses = pasa > 0 && tem ? r2(pasa * (tem / 100) * 1.21) : 0
         const interesesDeEste = interesArrastrado
         saldoAnterior = r2(pasa + intereses)
@@ -349,10 +610,23 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
           total,
           abonoManual: manual && Math.abs(abono - total) > 0.005,
           ...(planificado !== undefined ? { planificado } : {}),
-          resumen: resumen ? { id: resumen.id, periodo: resumen.periodo, total: totalResumen!, tem } : null,
+          resumen: resumen
+            ? {
+                id: resumen.id, periodo: resumen.periodo, total: totalResumen!, tem,
+                vencimiento: resumen.detalle?.fechaVencimiento ?? null,
+                minimo: moneda === 'ARS' ? resumen.detalle?.pagoMinimo ?? null : null,
+              }
+            : null,
           ...(delCuadro !== undefined ? { cuotasDelResumen: ultimo!.periodo } : {}),
           ...(interesesDeEste > 0 && !resumen ? { interesesEstimados: interesesDeEste } : {}),
+          ...(!resumen && tem ? { temEstimada: tem } : {}),
+          ...(abonos ? { abonos } : {}),
         }
+        // Vencimiento: el del resumen que vence este mes; sin él, el "próximo
+        // vencimiento" que informó el resumen anterior. Los meses pasados conservan su fecha.
+        const vto = resumen?.detalle?.fechaVencimiento
+          ?? misResumenes.map((r) => r.detalle?.proximoVencimiento).find((v) => v?.slice(0, 7) === mes)
+          ?? null
         const deseado: Transaction = {
           ...(actual ?? {
             userId: 'shared', tipo: 'egreso', nota: '', tags: [], ejecutado: false,
@@ -362,10 +636,11 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
           moneda,
           categoria: catPago ?? CATEGORIA_PAGO_TARJETA,
           descripcion: descripcionPago(t, moneda),
-          fecha: fechaPago(mes),
+          fecha: mes < hoy && actual?.pagoTarjeta ? actual.fecha : fechaPago(mes, vto, t.diaVencimiento),
           tarjetaId: null,
           pagoTarjeta,
-          asignaciones: reescalar(actual?.asignaciones ?? [], abono),
+          asignaciones: abonos ? asignacionesDeAbonos(abonos) : reescalar(actual?.asignaciones ?? [], abono),
+          ...(abonos ? { ejecutado: abonosCompletos(abonos) } : {}),
         }
         if (!actual) inserts.push(deseado)
         else if (!mismoPago(actual, deseado)) updates.push(deseado)
@@ -486,7 +761,9 @@ export async function registrarAbono(tx: Transaction, abono: number): Promise<vo
   const p = tx.pagoTarjeta
   if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
   const monto = r2(Math.max(abono, 0))
+  // Un abono único reemplaza la lista de abonos, si había
   const pagoTarjeta: PagoTarjeta = { ...p, abonoManual: Math.abs(monto - p.total) > 0.005 }
+  delete pagoTarjeta.abonos
   const asignaciones = reescalar(tx.asignaciones, monto)
   const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
   const { error } = await supabase.from('movimientos').update({
@@ -548,6 +825,17 @@ export async function agregarTarjeta(s: Settings, nombre: string): Promise<Tarje
   return t
 }
 
+/** Crea la tarjeta de un resumen que no corresponde a ninguna (con el nombre del emisor) */
+export async function crearTarjetaDeResumen(s: Settings, emisor: string): Promise<Tarjeta> {
+  const actuales = s.tarjetas ?? []
+  const nombre = emisor.trim()
+  if (!nombre) throw new Error('Falta el nombre')
+  if (actuales.some((t) => normalizar(t.nombre) === normalizar(nombre))) throw new Error('Ya existe una tarjeta con ese nombre')
+  const t: Tarjeta = { ...nuevaTarjeta(nombre, actuales), emisorResumen: nombre }
+  await guardarTarjetas(s, [...actuales, t])
+  return t
+}
+
 /** Renombra la tarjeta y sus compras en cuotas (que la referencian por nombre) */
 export async function renombrarTarjeta(s: Settings, id: string, nombre: string): Promise<void> {
   const actuales = s.tarjetas ?? []
@@ -562,6 +850,102 @@ export async function renombrarTarjeta(s: Settings, id: string, nombre: string):
     await updateCompraCuotas(cid!, { ...rest, tarjeta: nombre.trim() })
   }
   await guardarTarjetas(s, actuales.map((t) => (t.id === id ? { ...t, nombre: nombre.trim() } : t)))
+}
+
+export type DatosTarjeta = Pick<Tarjeta, 'categoriaPago' | 'diaCierre' | 'diaVencimiento' | 'limite' | 'temDefecto' | 'emisorResumen'>
+
+const dia = (n: number | undefined, campo: string) => {
+  if (n === undefined) return undefined
+  if (!Number.isInteger(n) || n < 1 || n > 31) throw new Error(`${campo}: un día entre 1 y 31`)
+  return n
+}
+
+/** Guarda los datos de la tarjeta (cierre, vencimiento, límite, tasa, categoría de pago, emisor del resumen) */
+export async function actualizarTarjeta(s: Settings, id: string, datos: DatosTarjeta): Promise<void> {
+  const actuales = s.tarjetas ?? []
+  if (!actuales.some((t) => t.id === id)) return
+  if (datos.limite !== undefined && !(datos.limite > 0)) throw new Error('El límite tiene que ser mayor a cero')
+  if (datos.temDefecto !== undefined && !(datos.temDefecto > 0 && datos.temDefecto < 100)) throw new Error('La tasa mensual tiene que estar entre 0 y 100 %')
+  const limpio: DatosTarjeta = {
+    categoriaPago: datos.categoriaPago || undefined,
+    diaCierre: dia(datos.diaCierre, 'Cierre'),
+    diaVencimiento: dia(datos.diaVencimiento, 'Vencimiento'),
+    limite: datos.limite,
+    temDefecto: datos.temDefecto,
+    emisorResumen: datos.emisorResumen?.trim() || undefined,
+  }
+  const siguiente = actuales.map((t) => {
+    if (t.id !== id) return t
+    const out: Tarjeta = { id: t.id, nombre: t.nombre, color: t.color, desde: t.desde }
+    for (const [k, v] of Object.entries(limpio)) if (v !== undefined) (out as unknown as Record<string, unknown>)[k] = v
+    return out
+  })
+  await guardarTarjetas(s, siguiente)
+}
+
+/** Los datos de la tarjeta como texto, para un formulario */
+export interface BorradorTarjeta {
+  nombre: string
+  diaCierre: string
+  diaVencimiento: string
+  limite: string
+  temDefecto: string
+  categoriaPago: string
+  emisorResumen: string
+}
+
+export const borradorTarjeta = (t: Tarjeta): BorradorTarjeta => ({
+  nombre: t.nombre,
+  diaCierre: t.diaCierre ? String(t.diaCierre) : '',
+  diaVencimiento: t.diaVencimiento ? String(t.diaVencimiento) : '',
+  limite: t.limite ? String(t.limite) : '',
+  temDefecto: t.temDefecto ? String(t.temDefecto).replace('.', ',') : '',
+  categoriaPago: t.categoriaPago ?? '',
+  emisorResumen: t.emisorResumen ?? '',
+})
+
+/** "1.500.000" o "1500000,50" → número (o "6,59" con decimales); vacío → undefined; inválido → NaN */
+function numeroDe(v: string, decimales = false): number | undefined {
+  const t = v.trim().replace(/\s/g, '')
+  if (!t) return undefined
+  const n = decimales ? Number(t.replace(',', '.')) : Number(t.replace(/\./g, '').replace(',', '.'))
+  return Number.isFinite(n) ? n : NaN
+}
+
+/** Guarda el formulario de una tarjeta: nombre (y sus cuotas) y los demás datos */
+export async function guardarBorradorTarjeta(s: Settings, t: Tarjeta, b: BorradorTarjeta): Promise<void> {
+  const datos: DatosTarjeta = {
+    diaCierre: numeroDe(b.diaCierre),
+    diaVencimiento: numeroDe(b.diaVencimiento),
+    limite: numeroDe(b.limite),
+    temDefecto: numeroDe(b.temDefecto, true),
+    categoriaPago: b.categoriaPago || undefined,
+    emisorResumen: b.emisorResumen,
+  }
+  // Valida antes de renombrar, para no dejar el cambio a medias
+  if (datos.diaCierre !== undefined && !(Number.isInteger(datos.diaCierre) && datos.diaCierre >= 1 && datos.diaCierre <= 31)) throw new Error('Cierre: un día entre 1 y 31')
+  if (datos.diaVencimiento !== undefined && !(Number.isInteger(datos.diaVencimiento) && datos.diaVencimiento >= 1 && datos.diaVencimiento <= 31)) throw new Error('Vencimiento: un día entre 1 y 31')
+  if (datos.limite !== undefined && !(datos.limite > 0)) throw new Error('El límite tiene que ser mayor a cero')
+  if (datos.temDefecto !== undefined && !(datos.temDefecto > 0 && datos.temDefecto < 100)) throw new Error('La tasa mensual tiene que estar entre 0 y 100 %')
+  const nombre = b.nombre.trim()
+  if (nombre && nombre !== t.nombre) await renombrarTarjeta(s, t.id, nombre)
+  const actual = { ...s, tarjetas: (s.tarjetas ?? []).map((x) => (x.id === t.id ? { ...x, nombre: nombre || x.nombre } : x)) }
+  await actualizarTarjeta(actual, t.id, datos)
+}
+
+/** Una línea con los datos de la tarjeta: cierre, vencimiento, límite y categoría del pago */
+export function descripcionTarjeta(t: Tarjeta, s: Settings): string {
+  const partes = [
+    t.diaCierre ? `Cierra el ${t.diaCierre}` : null,
+    `vence el ${t.diaVencimiento ?? DIA_PAGO}`,
+    t.limite ? `límite ARS ${Math.round(t.limite).toLocaleString('es-AR')}` : null,
+  ].filter(Boolean)
+  const cat = categoriaPagoDe(t, s)
+  const catNombre = cat
+    ? s.categoriasGasto.flatMap((g) => [g, ...g.subcategorias]).find((c) => c.id === cat)?.nombre
+    : null
+  const texto = partes.join(' · ')
+  return `${texto.charAt(0).toUpperCase()}${texto.slice(1)}${catNombre ? ` · pago en ${catNombre}` : ' · sin categoría de pago'}`
 }
 
 export async function eliminarTarjeta(s: Settings, id: string): Promise<number> {
@@ -580,13 +964,11 @@ export interface DetallePago {
 }
 
 export async function detallePago(p: PagoTarjeta, s: Settings): Promise<DetallePago> {
-  const previo = shiftMonth(p.mes, -1)
-  const [y, m] = previo.split('-').map(Number)
-  const fin = `${previo}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`
+  const periodo = periodoDeConsumos(p.mes, tarjetaDe(p.tarjetaId, s))
   const [consRes, cuotas] = await Promise.all([
     supabase.from('movimientos').select('*').is('deleted_at', null)
       .eq('children->>tarjetaId', p.tarjetaId).eq('currency', p.moneda)
-      .gte('date', `${previo}-01`).lte('date', fin).order('date'),
+      .gte('date', periodo.desde).lte('date', periodo.hasta).order('date'),
     fetchCuotas(),
   ])
   if (consRes.error) throw consRes.error
@@ -688,7 +1070,7 @@ export function presentarPago(p: PagoTarjeta, abono: number) {
     : 'Total estimado: se confirma al subir el resumen'
   // Lo que no se paga pasa al mes siguiente y genera intereses
   const pasa = r2(Math.max(p.total - abono, 0))
-  const tem = p.resumen?.tem ?? null
+  const tem = p.resumen?.tem ?? p.temEstimada ?? null
   const saldoPasa = pasa > 0
     ? { monto: pasa, mes: nombreMes(siguiente), intereses: tem ? r2(pasa * (tem / 100) * 1.21) : null, tem }
     : null

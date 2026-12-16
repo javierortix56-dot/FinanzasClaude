@@ -9,8 +9,8 @@ import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
 import { addTransaction, updateTransaction, cloneTransactionToMonth, moveTransactionToMonth } from '@finanzas/core/lib/transactions'
-import { SHARED_USER_ID, SHARED_USERS, formatAmount, getParentGroup, getCatFromSettings, toLocalDateString, monthLabel, shiftMonth, DEFAULT_GASTO_CATEGORY_GROUPS, DEFAULT_INGRESO_CATEGORY_GROUPS } from '@finanzas/core/lib/constants'
-import { tarjetaDe, esConsumoTarjeta } from '@finanzas/core/lib/tarjetas'
+import { SHARED_USER_ID, SHARED_USERS, formatAmount, getParentGroup, getCatFromSettings, toLocalDateString, monthLabel, shiftMonth, DEFAULT_GASTO_CATEGORY_GROUPS, DEFAULT_INGRESO_CATEGORY_GROUPS, fechaCorta } from '@finanzas/core/lib/constants'
+import { tarjetaDe, esConsumoTarjeta, tarjetaDeCategoriaPago, mesPagoDeConsumo } from '@finanzas/core/lib/tarjetas'
 import PagoTarjetaSheet from '@/components/transactions/PagoTarjetaSheet'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { adjustAssetSaldo } from '@finanzas/core/lib/assets'
@@ -19,8 +19,9 @@ import { parseTicket } from '@finanzas/core/lib/ticket'
 import { ocrImagen } from '@/lib/ocr'
 import { leerComprobante } from '@finanzas/core/lib/comprobantes'
 import { fetchReglas } from '@finanzas/core/lib/comercioReglas'
-import { deleteTransactionsWithUndo } from '@/lib/undo'
-import { evalExpr, isExpression } from '@finanzas/core/lib/calc'
+import { deleteTransactionsWithUndo, offerUndo } from '@/lib/undo'
+import { addCompraCuotas, deleteCompraCuotas } from '@finanzas/core/lib/cuotas'
+import { evalMonto, isExpression, montoTexto } from '@finanzas/core/lib/calc'
 import { CategoryIcon } from '@/lib/categoryIcons'
 import { haptic } from '@/lib/haptics'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
@@ -88,7 +89,7 @@ function toInputStr(v: number): string {
 }
 
 export default function TransactionModal() {
-  const { isTransactionModalOpen, editingTransaction, closeTransactionModal, showToast } = useUIStore()
+  const { isTransactionModalOpen, editingTransaction, closeTransactionModal, showToast, openEditModal } = useUIStore()
   const { settings, hideAmounts } = useSettingsStore()
   const { transactions } = useTransactionStore()
   const { monedaBase } = useAuthStore()
@@ -109,6 +110,9 @@ export default function TransactionModal() {
   // Tarjeta con la que se paga (excluye asignar a ingresos)
   const [tarjetaId, setTarjetaId] = useState('')
   const [payTab, setPayTab] = useState<PayTab>('ingreso')
+  // Cuotas (solo al cargar un egreso nuevo con tarjeta): '1', '3', '6', '12' u 'otra'
+  const [cuotas, setCuotas] = useState('1')
+  const [cuotasOtra, setCuotasOtra] = useState('')
   const [calcOpen, setCalcOpen] = useState(false)
   const [masOpen, setMasOpen] = useState(false)
   const [recurrente, setRecurrente] = useState(false)
@@ -144,8 +148,8 @@ export default function TransactionModal() {
   // Al salir del campo, una cuenta válida se reemplaza por su resultado
   function resolverCuenta() {
     if (!isExpression(monto)) return
-    const r = evalExpr(monto)
-    if (r !== null) setMonto(String(r))
+    const r = evalMonto(monto)
+    if (r !== null) setMonto(montoTexto(r))
   }
   const [scanning, setScanning] = useState(false)
   const [scanPct, setScanPct] = useState(0)
@@ -159,7 +163,7 @@ export default function TransactionModal() {
     }
     if (editingTransaction) {
       setTipo(editingTransaction.tipo)
-      setMonto(String(editingTransaction.monto))
+      setMonto(montoTexto(editingTransaction.monto))
       setMoneda(editingTransaction.moneda)
       setDescripcion(editingTransaction.descripcion)
       const d = editingTransaction.fecha.toDate()
@@ -188,6 +192,7 @@ export default function TransactionModal() {
       setCreadoPor(SHARED_USERS[0].id); setEjecutado(false); setAsigs([]); setTarjetaId(''); setRecurrente(false); setAhorroAssetId('')
       setPayTab('ingreso'); setCalcOpen(false); setMasOpen(false)
     }
+    setCuotas('1'); setCuotasOtra('')
   }, [isTransactionModalOpen, editingTransaction, settings])
 
   // Auto-fill cuenta de ahorro from ahorroLinks config when category changes (new transactions only)
@@ -200,7 +205,7 @@ export default function TransactionModal() {
   }, [selectedSub, selectedGroup])
 
   // El monto admite operaciones ("1500+320"): se evalúa sin eval()
-  const parsedMonto  = evalExpr(monto) ?? 0
+  const parsedMonto  = evalMonto(monto) ?? 0
   const montoEsCuenta = isExpression(monto)
   const montoValido  = parsedMonto > 0
   const montoInvalid = !!monto.trim() && !montoValido
@@ -271,6 +276,17 @@ export default function TransactionModal() {
     return m
   }, [transactions, editingTransaction, base, s])
 
+  // La categoría es el pago de una tarjeta: no es una compra. Esa tarjeta no se
+  // ofrece como medio (sería pagarla consigo misma) y se puede abrir su pago.
+  const tarjetaPagada = tipo === 'egreso' ? tarjetaDeCategoriaPago(categoria, s) : undefined
+  const pagoAuto = tarjetaPagada
+    ? transactions.find((t) => t.pagoTarjeta?.tarjetaId === tarjetaPagada.id && t.pagoTarjeta.mes === fecha.slice(0, 7) && t.pagoTarjeta.moneda === moneda)
+    : undefined
+  const tarjetasMedio = (s.tarjetas ?? []).filter((t) => t.id !== tarjetaPagada?.id)
+  useEffect(() => {
+    if (tarjetaPagada && tarjetaId === tarjetaPagada.id) setTarjetaId('')
+  }, [tarjetaPagada, tarjetaId])
+
   // Cambiar de pestaña descarta la elección de las otras: lo que se ve es lo que se guarda
   function cambiarPago(t: PayTab) {
     haptic('light')
@@ -318,7 +334,17 @@ export default function TransactionModal() {
   }
 
   // Todo movimiento lleva categoría
-  const canSave = montoValido && !!categoria && (tipo === 'ingreso' || payTab !== 'ingreso' || asigOk)
+  // En cuotas: solo un egreso nuevo con tarjeta. Queda como compra en cuotas y
+  // cada cuota se suma al pago de la tarjeta de su mes.
+  const tarjetaSel = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaDe(tarjetaId, s) : undefined
+  const puedeCuotas = !!tarjetaSel && !editingTransaction?.id
+  const nCuotas = !puedeCuotas ? 1 : cuotas === 'otra' ? parseInt(cuotasOtra, 10) || 0 : Number(cuotas)
+  const enCuotas = puedeCuotas && nCuotas > 1
+  const cuotasOk = !puedeCuotas || (nCuotas >= 1 && nCuotas <= 60)
+  const montoCuota = enCuotas ? Math.round((parsedMonto / nCuotas) * 100) / 100 : parsedMonto
+  const mesPrimeraCuota = tarjetaSel ? mesPagoDeConsumo(fecha, tarjetaSel) : ''
+
+  const canSave = montoValido && !!categoria && cuotasOk && (tipo === 'ingreso' || payTab !== 'ingreso' || asigOk)
 
   // ── Escanear ticket: con IA (comercio, total, fecha, categoría y tarjeta);
   // si la IA no responde, lectura en el dispositivo (solo total, fecha y comercio)
@@ -332,7 +358,7 @@ export default function TransactionModal() {
       const reglas = await fetchReglas().catch(() => new Map())
       const [g] = await leerComprobante(file, 'ticket', s, reglas, [])
       if (!g) throw new Error('sin datos')
-      setMonto(String(g.monto))
+      setMonto(montoTexto(g.monto))
       setMoneda(g.moneda)
       if (!descripcion.trim()) setDescripcion(g.comercio)
       setFecha(g.fecha)
@@ -352,7 +378,7 @@ export default function TransactionModal() {
           showToast('No se pudo leer el ticket — pruebe con más luz', 'error')
           return
         }
-        if (parsed.total !== null) setMonto(String(parsed.total))
+        if (parsed.total !== null) setMonto(montoTexto(parsed.total))
         if (parsed.comercio && !descripcion.trim()) setDescripcion(parsed.comercio)
         if (parsed.fecha) setFecha(parsed.fecha)
         showToast('Ticket leído sin IA — revise los datos')
@@ -373,80 +399,90 @@ export default function TransactionModal() {
 
   async function handleSave() {
     if (!canSave) return
-    setSaving(true)
     setSaveError(null)
-    try {
-      const conTarjeta = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaId : null
-      const asignaciones: Asignacion[] = tipo === 'egreso' && payTab === 'ingreso'
-        ? asigs.map((a) => ({ ingresoId: a.ingresoId, monto: num(a.monto) }))
-        : []
-      const data: Omit<Transaction, 'id'> = {
-        userId: SHARED_USER_ID, tipo, monto: parsedMonto, moneda, categoria,
-        descripcion: descripcion.trim(),
-        nota: editingTransaction?.nota ?? '', tags: editingTransaction?.tags ?? [],
-        fecha: { toDate: () => new Date(fecha + 'T12:00:00') },
-        ejecutado,
-        asignaciones,
-        creadoPor: creadoPor || SHARED_USER_ID,
-        recurrente,
-        tarjetaId: conTarjeta,
-      }
-
+    const editando = editingTransaction
+    const conTarjeta = tipo === 'egreso' && payTab === 'tarjeta' && tarjetaId ? tarjetaId : null
+    const asignaciones: Asignacion[] = tipo === 'egreso' && payTab === 'ingreso'
+      ? asigs.map((a) => ({ ingresoId: a.ingresoId, monto: num(a.monto) }))
+      : []
+    const data: Omit<Transaction, 'id'> = {
+      userId: SHARED_USER_ID, tipo, monto: parsedMonto, moneda, categoria,
+      descripcion: descripcion.trim(),
+      nota: editando?.nota ?? '', tags: editando?.tags ?? [],
+      fecha: { toDate: () => new Date(fecha + 'T12:00:00') },
+      ejecutado,
+      asignaciones,
+      creadoPor: creadoPor || SHARED_USER_ID,
+      recurrente,
+      tarjetaId: conTarjeta,
       // Use the explicitly selected cuenta de ahorro
-      data.ahorroAssetId = ahorroAssetId || null
-
-      if (editingTransaction?.id) {
-        await updateTransaction(editingTransaction.id, data)
-        haptic('success')
-        showToast('Movimiento actualizado')
-      } else {
-        await addTransaction(data)
-        haptic('success')
-        showToast('Movimiento guardado')
-      }
-
-      // Sync asset saldo (non-blocking, fetches asset from DB directly)
-      try {
-        const txMonth = fecha.slice(0, 7)
-        const oldAssetId = editingTransaction?.ahorroAssetId ?? ''
-        const newAssetId = ahorroAssetId
-        if (editingTransaction?.id) {
-          if (oldAssetId && oldAssetId !== newAssetId) {
-            // Asset changed — reverse the old one
-            const oldMonth = editingTransaction.fecha.toDate().toISOString().slice(0, 7)
-            await adjustAssetSaldo(oldAssetId, -editingTransaction.monto, oldMonth)
-          }
-          if (newAssetId) {
-            const delta = oldAssetId === newAssetId
-              ? parsedMonto - editingTransaction.monto   // same asset: only the diff
-              : parsedMonto                              // new asset: full amount
-            if (delta !== 0) await adjustAssetSaldo(newAssetId, delta, txMonth)
-          }
-        } else if (newAssetId) {
-          await adjustAssetSaldo(newAssetId, parsedMonto, txMonth)
-        }
-      } catch (syncErr) {
-        console.error('[handleSave] asset sync error:', syncErr)
-      }
-
+      ahorroAssetId: ahorroAssetId || null,
+    }
+    // Compra en cuotas: no es un movimiento del mes sino cuotas en los pagos de la tarjeta
+    if (enCuotas && tarjetaSel && mesPrimeraCuota) {
+      const nombre = descripcion.trim() || (getCatFromSettings(categoria, s)?.nombre ?? 'Compra en cuotas')
+      haptic('success')
       closeTransactionModal()
+      try {
+        const id = await addCompraCuotas({
+          descripcion: nombre, tarjeta: tarjetaSel.nombre, moneda, montoCuota, totalCuotas: nCuotas,
+          primerMes: mesPrimeraCuota, creadoPor: creadoPor || SHARED_USER_ID,
+        })
+        offerUndo(`${nombre} en ${nCuotas} cuotas`, () => deleteCompraCuotas(id))
+      } catch (err) {
+        console.error('[handleSave] cuotas:', err)
+        showToast('No se pudo guardar la compra en cuotas', 'error', {
+          label: 'Revisar',
+          onClick: () => openEditModal({ id: '', ...data } as Transaction),
+        })
+      }
+      return
+    }
+
+    const montoNuevo = parsedMonto
+    const txMonth = fecha.slice(0, 7)
+    const newAssetId = ahorroAssetId
+
+    // El movimiento se ve al instante en las listas y la hoja se cierra sin
+    // esperar al servidor. Si falla, se deshace solo y el aviso permite
+    // reabrir la hoja con lo que se había cargado.
+    const guardar = editando?.id ? updateTransaction(editando.id, data) : addTransaction(data)
+    haptic('success')
+    showToast(editando?.id ? 'Movimiento actualizado' : 'Movimiento guardado')
+    closeTransactionModal()
+
+    try {
+      await guardar
     } catch (err) {
       console.error('[handleSave] error:', err)
-      let msg = 'Error desconocido'
-      if (err instanceof Error) {
-        msg = err.message
-      } else if (err && typeof err === 'object') {
-        const e = err as Record<string, unknown>
-        const parts: string[] = []
-        if (e.message) parts.push(String(e.message))
-        if (e.details) parts.push(String(e.details))
-        if (e.hint)    parts.push(`Hint: ${e.hint}`)
-        if (e.code)    parts.push(`Code: ${e.code}`)
-        msg = parts.length > 0 ? parts.join(' — ') : JSON.stringify(err)
+      const borrador = (editando?.id ? { ...editando, ...data } : { ...data }) as Transaction
+      showToast('No se pudo guardar el movimiento', 'error', {
+        label: 'Revisar',
+        onClick: () => openEditModal(borrador),
+      })
+      return
+    }
+
+    // Sync asset saldo, solo con el movimiento ya confirmado
+    try {
+      const oldAssetId = editando?.ahorroAssetId ?? ''
+      if (editando?.id) {
+        if (oldAssetId && oldAssetId !== newAssetId) {
+          // Asset changed — reverse the old one
+          const oldMonth = editando.fecha.toDate().toISOString().slice(0, 7)
+          await adjustAssetSaldo(oldAssetId, -editando.monto, oldMonth)
+        }
+        if (newAssetId) {
+          const delta = oldAssetId === newAssetId
+            ? montoNuevo - editando.monto   // same asset: only the diff
+            : montoNuevo                    // new asset: full amount
+          if (delta !== 0) await adjustAssetSaldo(newAssetId, delta, txMonth)
+        }
+      } else if (newAssetId) {
+        await adjustAssetSaldo(newAssetId, montoNuevo, txMonth)
       }
-      setSaveError(msg)
-    } finally {
-      setSaving(false)
+    } catch (syncErr) {
+      console.error('[handleSave] asset sync error:', syncErr)
     }
   }
 
@@ -600,6 +636,10 @@ export default function TransactionModal() {
             style={{ caretColor: accentColor, width: `${Math.max(monto.length, 1) + 0.6}ch`, maxWidth: 'calc(100% - 72px)' }}
           />
         </div>
+        {/* Monto grande: se lee con separador de miles mientras se tipea */}
+        {!montoEsCuenta && parsedMonto >= 10000 && (
+          <p className="mt-0.5 text-center text-[12px] font-semibold text-gray-400 tabular-nums">{formatAmount(parsedMonto, moneda)}</p>
+        )}
 
         {/* Acciones secundarias: la calculadora no ocupa lugar hasta que se pide */}
         <div className="mt-1.5 flex items-center justify-center gap-1">
@@ -652,10 +692,10 @@ export default function TransactionModal() {
             ))}
           </div>
           <p
-            className={`h-5 mt-1.5 text-sm font-bold tabular-nums ${montoEsCuenta && evalExpr(monto) === null ? 'text-gray-400' : ''}`}
-            style={montoEsCuenta && evalExpr(monto) !== null ? { color: accentColor } : undefined}
+            className={`h-5 mt-1.5 text-sm font-bold tabular-nums ${montoEsCuenta && evalMonto(monto) === null ? 'text-gray-400' : ''}`}
+            style={montoEsCuenta && evalMonto(monto) !== null ? { color: accentColor } : undefined}
           >
-            {montoEsCuenta ? (evalExpr(monto) === null ? '…' : `= ${formatAmount(parsedMonto, moneda)}`) : ''}
+            {montoEsCuenta ? (evalMonto(monto) === null ? '…' : `= ${formatAmount(parsedMonto, moneda)}`) : ''}
           </p>
         </Collapse>
       </div>
@@ -754,6 +794,27 @@ export default function TransactionModal() {
         </AnimatePresence>
       </div>
 
+      {/* ── Pago de una tarjeta: se registra en su propia hoja ── */}
+      {tarjetaPagada && (
+        <div className="rounded-[18px] bg-amber-500/[0.08] ring-1 ring-amber-500/25 px-3.5 py-3 space-y-2">
+          <p className="text-[12.5px] text-gray-700 leading-snug">
+            <b>{getCatFromSettings(categoria, s)?.nombre ?? 'Esta categoría'}</b> es el pago de la tarjeta <b>{tarjetaPagada.nombre}</b>, no una compra.
+            {pagoAuto
+              ? ` El pago de ${monthLabel(fecha.slice(0, 7))} ya existe: ahí se cargan los abonos, en una o varias veces.`
+              : ' Si se guarda acá, se une al pago automático de la tarjeta como lo planificado.'}
+          </p>
+          {pagoAuto && (
+            <button
+              type="button"
+              onClick={() => { haptic('light'); openEditModal(pagoAuto) }}
+              className="h-9 px-3.5 rounded-xl bg-primary text-white text-[12.5px] font-semibold"
+            >
+              Abrir el pago de {monthLabel(fecha.slice(0, 7))}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ── Se paga con: ingreso, tarjeta o después ── */}
       {tipo === 'egreso' && (
         <div>
@@ -787,7 +848,7 @@ export default function TransactionModal() {
               {ingresoOptions.map(({ ing, remaining }) => {
                 const cat = getCatFromSettings(ing.categoria, settings ?? null)
                 const nombre = ing.descripcion?.trim() || cat?.nombre || ing.categoria
-                const dateStr = ing.fecha.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })
+                const dateStr = fechaCorta(ing.fecha.toDate())
                 const draft = asigs.find((a) => a.ingresoId === ing.id)
                 const isSel = !!draft
                 // Disponible proyectado: lo que le quedaría restando lo que este movimiento le asigna
@@ -828,7 +889,7 @@ export default function TransactionModal() {
                           overAfter ? 'text-rose-500' : remaining < 0 ? 'text-rose-500' : 'text-emerald-600'
                         } ${hideAmounts ? 'blur-sm' : ''}`}>
                           {isSel
-                            ? `quedan ${formatAmount(projected, base)}`
+                            ? (overAfter ? `no alcanza: faltan ${formatAmount(-projected, base)}` : `quedan ${formatAmount(projected, base)}`)
                             : `disp. ${formatAmount(remaining, base)}`
                           }
                         </span>
@@ -875,13 +936,15 @@ export default function TransactionModal() {
                 </>
               )}
               {payTab === 'tarjeta' && (
-                (s.tarjetas ?? []).length === 0 ? (
+                tarjetasMedio.length === 0 ? (
                   <p className="px-2 py-3 text-xs text-gray-400">
-                    Todavía no hay tarjetas. Agregalas en Ajustes → Tarjetas de crédito.
+                    {tarjetaPagada
+                      ? `${tarjetaPagada.nombre} no puede pagarse con sí misma.`
+                      : 'Todavía no hay tarjetas. Agregalas en Ajustes → Tarjetas de crédito.'}
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {(s.tarjetas ?? []).map((t) => {
+                    {tarjetasMedio.map((t) => {
                       const sel = tarjetaId === t.id
                       return (
                         <motion.button
@@ -920,9 +983,34 @@ export default function TransactionModal() {
                 </p>
               )}
             </div>
+            {payTab === 'tarjeta' && tarjetaId && puedeCuotas && (
+              <div className="px-3.5 pt-2.5 border-t border-hairline">
+                <p className="text-[11px] font-semibold text-gray-500 mb-1.5">Cuotas</p>
+                <div className="flex gap-1.5">
+                  {['1', '3', '6', '12', 'otra'].map((o) => (
+                    <button key={o} type="button" onClick={() => { haptic('light'); setCuotas(o) }}
+                      className={`h-9 flex-1 rounded-xl text-[12.5px] font-semibold ${cuotas === o ? 'bg-primary text-white' : 'bg-gray-500/[0.08] text-gray-700'}`}>
+                      {o === 'otra' ? 'Otra' : o === '1' ? '1 pago' : o}
+                    </button>
+                  ))}
+                </div>
+                {cuotas === 'otra' && (
+                  <input inputMode="numeric" value={cuotasOtra} onChange={(e) => setCuotasOtra(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Cantidad de cuotas (2 a 60)" aria-label="Cantidad de cuotas" className={`${fieldClass} mt-1.5`} />
+                )}
+              </div>
+            )}
             {payTab === 'tarjeta' && tarjetaId && (
-              <p className="px-3.5 py-2.5 text-[11.5px] text-gray-500 bg-gray-500/[0.05] border-t border-hairline">
-                Se suma al pago de <b className="text-gray-700">{monthLabel(shiftMonth(fecha.slice(0, 7), 1))}</b>; no descuenta de los ingresos de este mes.
+              <p className="px-3.5 py-2.5 text-[11.5px] text-gray-500 bg-gray-500/[0.05] border-t border-hairline mt-2.5">
+                {enCuotas ? (
+                  <>
+                    {nCuotas} cuotas de <b className="text-gray-700">{formatAmount(montoCuota, moneda)}</b>, de {monthLabel(mesPrimeraCuota)} a {monthLabel(shiftMonth(mesPrimeraCuota, nCuotas - 1))}. Cada una se suma al pago de su mes y queda en Compras en cuotas.
+                  </>
+                ) : (
+                  <>
+                    Se suma al pago de <b className="text-gray-700">{monthLabel(mesPagoDeConsumo(fecha, tarjetaDe(tarjetaId, s)))}</b>; no descuenta de los ingresos de este mes.
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -952,7 +1040,8 @@ export default function TransactionModal() {
             className="w-[140px] flex-shrink-0"
           />
         </div>
-        <SwitchRow label={tipo === 'ingreso' ? 'Recibido' : 'Pagado'} checked={ejecutado} onChange={setEjecutado} />
+        {/* Con tarjeta no se "paga" acá (se paga en el pago de la tarjeta): el switch dice si la compra ya se hizo */}
+        <SwitchRow label={tipo === 'ingreso' ? 'Recibido' : tarjetaId ? 'Ya se compró' : 'Pagado'} checked={ejecutado} onChange={setEjecutado} />
       </div>
 
       {/* ── Más opciones ── */}

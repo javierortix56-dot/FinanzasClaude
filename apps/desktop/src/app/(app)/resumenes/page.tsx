@@ -14,7 +14,7 @@ import { GrupoComercio } from '@finanzas/core/lib/comercioReglas'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { addCompraCuotas, deleteCompraCuotas, restoreCompraCuotas, updateCompraCuotas } from '@finanzas/core/lib/cuotas'
 import { offerUndo } from '@finanzas/core/lib/undo'
-import { getCatFromSettings, monthLabel } from '@finanzas/core/lib/constants'
+import { formatPct, getCatFromSettings, monthLabel, fechaCorta } from '@finanzas/core/lib/constants'
 import { CompraCuotas, Currency, Resumen, Settings, Tarjeta } from '@finanzas/core/types'
 import { toBase } from '@finanzas/core/lib/currency'
 import { AnalisisFinanciacion, Comparativa, Variacion } from '@finanzas/core/lib/resumenExtras'
@@ -35,8 +35,6 @@ const ACCEPT = '.pdf,.csv,.txt,.xlsx,application/pdf,text/csv'
 /** "octubre de 2026" → "Octubre de 2026" */
 const mesLabel = (p: string) => { const l = monthLabel(p); return l.charAt(0).toUpperCase() + l.slice(1) }
 
-const fechaCorta = (iso: string) =>
-  new Date(iso + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
 
 const pctFmt = (n: number) => `${n.toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`
 
@@ -138,6 +136,7 @@ export default function ResumenesPage() {
           {r.conciliaciones.map((c) => (
             <ConciliacionSeccion key={c.resumen.id} c={c} tarjetas={s.tarjetas ?? []}
               onElegir={(id) => r.elegirTarjeta(c.resumen.emisor, id)}
+              onCrear={() => r.crearTarjeta(c.resumen.emisor)}
               onPasar={(cs, t) => r.pasarConsumos(cs, t)} />
           ))}
 
@@ -187,7 +186,7 @@ export default function ResumenesPage() {
               {a.hormiga.cantidad === 0 ? <Vacio texto="No hubo compras chicas este mes." ok /> : (
                 <>
                   <div className="mb-3 rounded-xl bg-unassigned-tint px-3 py-2.5 text-sm">
-                    <b>{a.hormiga.cantidad} compras</b> por <b><MoneyText amount={a.hormiga.totalBase} currency={base} /></b>: el <b>{a.hormiga.pctDelPeriodo.toFixed(1)}%</b> del gasto del mes
+                    <b>{a.hormiga.cantidad} compras</b> por <b><MoneyText amount={a.hormiga.totalBase} currency={base} /></b>: el <b>{formatPct(a.hormiga.pctDelPeriodo)}</b> del gasto del mes
                     {' '}(≈ <MoneyText amount={a.hormiga.anualBase} currency={base} /> al año).
                   </div>
                   {a.hormiga.comercios.slice(0, 6).map((c) => (
@@ -243,7 +242,7 @@ export default function ResumenesPage() {
                 return (
                   <div key={c.clave ?? '-'} className="py-2">
                     <div className="flex items-center justify-between text-sm">
-                      <span className="truncate font-medium">{cat?.nombre ?? 'Sin categoría'}<span className="ml-2 text-xs text-muted-2">{c.pct.toFixed(1)}%</span></span>
+                      <span className="truncate font-medium">{cat?.nombre ?? 'Sin categoría'}<span className="ml-2 text-xs text-muted-2">{formatPct(c.pct)}</span></span>
                       <span className="tnum font-semibold"><MoneyText amount={c.totalBase} currency={base} /></span>
                     </div>
                     <ProgressBar value={c.pct} className="mt-1.5" height={5} color={cat?.color ?? 'var(--muted-2)'} />
@@ -256,7 +255,7 @@ export default function ResumenesPage() {
                     <div key={t.clave ?? '-'} className="rounded-xl bg-surface-2 px-3 py-2">
                       <div className="eyebrow !text-[10px] truncate">{t.clave ?? 'Sin titular'}</div>
                       <div className="mt-1.5 text-sm font-semibold tnum"><MoneyText amount={t.totalBase} currency={base} /></div>
-                      <div className="text-[11px] text-muted">{t.pct.toFixed(1)}% del gasto</div>
+                      <div className="text-[11px] text-muted">{formatPct(t.pct)} del gasto</div>
                     </div>
                   ))}
                 </div>
@@ -275,7 +274,7 @@ export default function ResumenesPage() {
 
             {a.cargos.items.length > 0 && (
               <Seccion icon={Landmark} titulo="Impuestos, intereses y comisiones"
-                sub={<>Lo que cobra el banco además de los consumos: <MoneyText amount={a.cargos.totalBase} currency={base} /> ({a.cargos.pctDelTotal.toFixed(1)}% de lo cobrado)</>} delay={0.24}>
+                sub={<>Lo que cobra el banco además de los consumos: <MoneyText amount={a.cargos.totalBase} currency={base} /> ({formatPct(a.cargos.pctDelTotal)} de lo cobrado)</>} delay={0.24}>
                 <div className="mb-2 grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
                   {a.cargos.porTipo.map((t) => (
                     <div key={t.tipo} className="rounded-xl bg-surface-2 px-3 py-2">
@@ -492,9 +491,10 @@ function Vacio({ texto, ok }: { texto: string; ok?: boolean }) {
 const signo = (n: number) => (n > 0 ? '+' : '')
 const pctTxt = (n: number | null) => (n === null ? '—' : `${signo(n)}${n.toFixed(0)}%`)
 
-function ConciliacionSeccion({ c, tarjetas, onElegir, onPasar }: {
+function ConciliacionSeccion({ c, tarjetas, onElegir, onCrear, onPasar }: {
   c: ConciliacionResumen; tarjetas: Tarjeta[]
   onElegir: (tarjetaId: string) => void
+  onCrear: () => Promise<void>
   onPasar: (cs: GastoRegistrado[], t: Tarjeta) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
@@ -504,9 +504,17 @@ function ConciliacionSeccion({ c, tarjetas, onElegir, onPasar }: {
   const sub = <>Control de lo registrado con la tarjeta contra el resumen{res && <> (del {fechaCorta(res.desde)} al {fechaCorta(res.hasta)})</>}. No agrega nada: el gasto ya lo cubre el pago de la tarjeta.</>
   return (
     <Seccion icon={ListChecks} titulo={`Contraste con lo registrado · ${c.resumen.emisor}`} sub={sub} delay={0.025}>
-      {tarjetas.length === 0 ? (
-        <Vacio texto="Cree la tarjeta en Ajustes → Tarjetas de crédito para contrastar el resumen con sus gastos." />
-      ) : (
+      {!t && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-expense-soft px-4 py-3 text-sm">
+          <span>
+            {tarjetas.length === 0
+              ? <>No hay tarjetas en la app.</>
+              : <>Ninguna tarjeta de la app es <b>{c.resumen.emisor}</b>. Elija una solo si es la misma tarjeta con otro nombre.</>}
+          </span>
+          <Button size="sm" disabled={busy} onClick={() => correr(onCrear)}>Crear la tarjeta {c.resumen.emisor}</Button>
+        </div>
+      )}
+      {tarjetas.length === 0 ? null : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 py-2">
             <label className="flex items-center gap-2 text-sm text-muted">
@@ -619,7 +627,7 @@ function FinanciacionSeccion({ f, base }: { f: AnalisisFinanciacion; base: Curre
           <div className="py-2">
             <div className="text-xl font-semibold tnum text-expense"><MoneyText amount={a.totalBase} currency={base} /></div>
             <div className="text-xs text-muted">
-              en intereses e IVA este mes ({a.pctDelResumen.toFixed(1)}% de lo cobrado) · a este ritmo ≈ <MoneyText amount={a.totalBase * 12} currency={base} /> al año
+              en intereses e IVA este mes ({formatPct(a.pctDelResumen)} de lo cobrado) · a este ritmo ≈ <MoneyText amount={a.totalBase * 12} currency={base} /> al año
             </div>
           </div>
           {a.interesesBase > 0 && <Fila titulo="Intereses del saldo" meta="renglón del banco" derecha={<span className="font-semibold tnum"><MoneyText amount={a.interesesBase} currency={base} /></span>} />}

@@ -19,7 +19,7 @@ import { cuentaEnCaja, esConsumoTarjeta, saldoQuePasa, tarjetaDe } from '@finanz
 import { deleteTransactionsWithUndo } from '@finanzas/core/lib/undo'
 import { stagger } from '@/components/ui/motion'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
-import { getCatFromSettings, getParentGroup, SHARED_USERS } from '@finanzas/core/lib/constants'
+import { getCatFromSettings, getParentGroup, SHARED_USERS, fechaCorta } from '@finanzas/core/lib/constants'
 import { markEjecutado } from '@finanzas/core/lib/transactions'
 import { txToBase } from '@finanzas/core/lib/currency'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
@@ -122,13 +122,15 @@ export default function MovimientosPage() {
     setOpen(true)
   }
 
-  // Ingresos y pagos de tarjeta: alternan. Gastos con cupo: se registran en
-  // la app móvil (llenan el cupo). Pagos únicos: se pide el monto real.
+  // Ingresos: alternan. Pagos de tarjeta: se abren para registrar los abonos.
+  // Gastos con cupo: se registran en la app móvil (llenan el cupo). Pagos
+  // únicos: se pide el monto real.
   const [pagando, setPagando] = useState<Transaction | null>(null)
   async function toggleEjecutado(t: Transaction) {
     if (!t.id) return
+    if (t.pagoTarjeta) { setEditing(t); setOpen(true); return }
     try {
-      if (t.tipo !== 'egreso' || t.pagoTarjeta) {
+      if (t.tipo !== 'egreso') {
         await markEjecutado(t.id, !t.ejecutado)
         showToast(t.ejecutado ? 'Marcado como pendiente' : 'Marcado como cobrado')
       } else if (t.ejecutado) {
@@ -374,7 +376,7 @@ function LedgerRow({
   const [menuOpen, setMenuOpen] = useState(false)
   const cat = getCatFromSettings(t.categoria, settings)
   const persona = SHARED_USERS.find((u) => u.id === t.creadoPor)?.nombre ?? '—'
-  const fecha = t.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
+  const fecha = fechaCorta(t.fecha.toDate())
   // El renglón en USD es una referencia, no un importe operable: se redondea
   // para que la columna de montos no se llene de decimales.
   const usd = Math.round(txToBase(t, 'USD', settings))

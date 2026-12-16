@@ -38,9 +38,9 @@ export default function Onboarding() {
   const [i, setI] = useState(0)
   const [dir, setDir] = useState(1)
 
-  // Primera vez en este dispositivo: se abre sola
+  // Primera vez en este dispositivo: se abre sola, una sola vez (aunque se cierre la app sin terminarla)
   useEffect(() => {
-    if (!onboardingVisto()) setOpen(true)
+    if (!onboardingVisto()) { setOpen(true); marcarOnboardingVisto() }
   }, [setOpen])
 
   function go(n: number) {

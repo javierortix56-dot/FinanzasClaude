@@ -11,6 +11,8 @@ import { desmarcarPagado, esCupo, marcarPagado } from '@finanzas/core/lib/modoGa
 import { formatAmount, getCatFromSettings } from '@finanzas/core/lib/constants'
 import { evalExpr } from '@finanzas/core/lib/calc'
 import { MedioPago, Settings, Transaction } from '@finanzas/core/types'
+import { alternarAbono, esPagoDeDeuda, tarjetaDeCategoriaPago } from '@finanzas/core/lib/tarjetas'
+import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import Sheet, { FieldLabel, fieldClass } from '@/components/ui/Sheet'
 import ConsumoSheet from '@/components/consumos/ConsumoSheet'
 import { haptic } from '@/lib/haptics'
@@ -29,13 +31,23 @@ const mesDe = (t: Transaction) => {
 
 /**
  * Lo que hace el check (o el swipe) de un movimiento:
- *  - ingreso o pago de tarjeta: alterna cobrado/pagado
+ *  - ingreso: alterna cobrado
+ *  - abono de un pago de tarjeta (fila propia): alterna pagado/pendiente de ese abono
+ *  - pago de tarjeta: abre el pago para registrar los abonos (puede ser en partes)
  *  - gasto con cupo (Mercado, Uber…): no se tilda; abre "Registrar gasto" con su categoría
  *  - pago único pendiente: pide el monto real y lo marca pagado
  *  - pago único ya pagado: vuelve a pendiente con lo planificado
  */
 export function alternarEjecutado(tx: Transaction, s: Settings) {
-  if (tx.tipo !== 'egreso' || tx.pagoTarjeta) { markEjecutado(tx.id!, !tx.ejecutado); return }
+  if (tx.abonoDe) {
+    const ui = useUIStore.getState()
+    alternarAbono(tx, useTransactionStore.getState().transactions)
+      .then(() => ui.showToast(tx.ejecutado ? 'Abono pendiente' : 'Abono pagado'))
+      .catch((err) => { console.error(err); ui.showToast('Error al guardar', 'error') })
+    return
+  }
+  if (tx.pagoTarjeta) { useUIStore.getState().openEditModal(tx); return }
+  if (tx.tipo !== 'egreso') { markEjecutado(tx.id!, !tx.ejecutado); return }
   if (tx.ejecutado) { desmarcarPagado(tx); return }
   if (esCupo(tx.categoria, s)) {
     useUIStore.getState().showToast(`${getCatFromSettings(tx.categoria, s)?.nombre ?? 'Esta categoría'} tiene cupo: registre lo que gasta y se va llenando`)
@@ -64,7 +76,10 @@ function RegistrarCupo({ categoria, mes, onClose }: { categoria: string; mes: st
 function MarcarPagadoSheet({ linea, onClose }: { linea: Transaction | null; onClose: () => void }) {
   const s = (useSettingsStore((st) => st.settings) ?? DEFAULT_SETTINGS) as Settings
   const showToast = useUIStore((st) => st.showToast)
-  const tarjetas = s.tarjetas ?? []
+  // El pago de una tarjeta no se paga con esa tarjeta; una deuda con tarjeta, con aviso
+  const pagada = tarjetaDeCategoriaPago(linea?.categoria, s)
+  const tarjetas = (s.tarjetas ?? []).filter((t) => t.id !== pagada?.id)
+  const deuda = !!linea && esPagoDeDeuda(linea.categoria, s)
   const [monto, setMonto] = useState('')
   const [medio, setMedio] = useState('')
   const [guardando, setGuardando] = useState(false)
@@ -138,6 +153,11 @@ function MarcarPagadoSheet({ linea, onClose }: { linea: Transaction | null; onCl
               <option value="transferencia">Transferencia</option>
             </select>
           </div>
+          {deuda && medio.startsWith('t:') && (
+            <p className="text-[11.5px] text-amber-700 bg-amber-500/[0.08] rounded-xl px-3 py-2 leading-snug">
+              Esto es el pago de una deuda: con tarjeta de crédito no se cancela, pasa al resumen del mes siguiente.
+            </p>
+          )}
           <p className="text-[11px] text-gray-400 leading-relaxed">
             Se guarda lo planificado para ver el desvío en el cierre del mes. Con tarjeta de crédito pasa al pago de la tarjeta.
           </p>
