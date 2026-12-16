@@ -98,7 +98,7 @@ export default function Sheet({
                       <Dialog.Title className="text-[17px] font-bold text-gray-900 tracking-tight truncate">
                         {title}
                       </Dialog.Title>
-                      {subtitle && <div className="text-xs text-gray-400 mt-0.5 truncate">{subtitle}</div>}
+                      {subtitle && <div className="text-xs text-gray-400 mt-0.5 line-clamp-2">{subtitle}</div>}
                     </div>
                     {headerContent && <div className="flex-1 min-w-0">{headerContent}</div>}
                     <motion.button

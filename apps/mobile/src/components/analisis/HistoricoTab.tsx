@@ -331,7 +331,7 @@ function Insight({ icon, label, value, tone }: {
     <div className="rounded-2xl bg-gray-500/[0.06] px-2.5 py-2.5 min-w-0">
       <span className={`w-6 h-6 rounded-lg flex items-center justify-center ${toneCls}`}>{icon}</span>
       <p className="text-[10px] text-gray-400 font-medium leading-tight mt-1.5 truncate">{label}</p>
-      <p className="text-sm font-bold text-gray-900 tabular-nums truncate mt-0.5">{value}</p>
+      <p className="text-sm font-bold text-gray-900 tabular-nums leading-tight mt-0.5">{value}</p>
     </div>
   )
 }

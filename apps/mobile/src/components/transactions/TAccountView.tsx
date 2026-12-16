@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
-import { Check, TrendingUp, TrendingDown, Trash2, AlertCircle } from 'lucide-react'
+import { Check, TrendingUp, TrendingDown, Trash2, AlertCircle, Plus } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
@@ -139,12 +139,13 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); haptic('light'); alternarEjecutado(tx, settings ?? DEFAULT_SETTINGS) }}
-          className={`hit-44 p-1 flex-shrink-0 inline-flex ${cupo ? '-m-1' : 'absolute left-0 top-1.5'}`}
+          className="hit-44 p-1 flex-shrink-0 inline-flex absolute left-0 top-1.5"
           title={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
           aria-label={cupo ? 'Registrar gasto (cupo)' : tx.ejecutado ? 'Marcar pendiente' : 'Marcar pagado'}
         >
           {cupo ? (
-            <span className="h-4 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center">cupo</span>
+            // Cupo: círculo punteado en el mismo lugar que el tilde; la etiqueta va en el renglón de la fecha
+            <span className="w-4 h-4 rounded-full border-[1.5px] border-dashed border-primary/70 flex items-center justify-center text-primary"><Plus size={9} strokeWidth={3.5} /></span>
           ) : (
           <motion.span
             className={`w-4 h-4 rounded-full flex items-center justify-center border-[1.5px] transition-colors duration-200 ${
@@ -167,11 +168,12 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
 
 
       <div className="flex items-center justify-between flex-wrap mt-0.5 gap-x-1.5 min-w-0">
-        <span className="text-[10.5px] text-gray-400 truncate min-w-0 inline-flex items-center gap-1">
+        <span className="text-[10.5px] text-gray-400 flex-shrink-0 inline-flex items-center gap-1">
           {/* Vencido: ícono de alerta y fecha en rojo, para que entre junto a la asignación */}
           {vencido
             ? <span className="font-semibold text-rose-500 inline-flex items-center gap-1" title={`Vencido ${dateStr}`} aria-label={`Vencido ${dateStr}`}><AlertCircle size={10} strokeWidth={2.5} className="flex-shrink-0" />{dateStr}</span>
             : <><span style={{ color: dotColor }} className="inline-flex flex-shrink-0"><CategoryIcon cat={cat} size={10} /></span>{dateStr}</>}
+          {cupo && <span className="h-3.5 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center flex-shrink-0">cupo</span>}
         </span>
         {/* Movimiento en otra moneda: monto original y tipo de cambio aplicado; si no entra, baja de renglón */}
         {tx.moneda !== monedaBase && (
@@ -182,7 +184,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
         )}
         {tx.tipo === 'egreso' && (
           linkedLabel
-            ? <span className={`text-[10.5px] font-semibold truncate max-w-[60%] ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</span>
+            ? <span className={`text-[10.5px] font-semibold truncate flex-1 basis-0 min-w-[2.5rem] text-right ${linkedLabel.endsWith(' · parcial') ? 'text-amber-500' : 'text-primary'}`}>→ {linkedLabel}</span>
             : <span className="text-[10.5px] font-semibold text-amber-500 flex-shrink-0">Sin asignar</span>
         )}
       </div>
@@ -289,7 +291,7 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
     const labels = new Map<string, string>()
     for (const t of [...transactions, ...egresos.filter((e) => e.abonoDe)]) {
       const tarjeta = esConsumoTarjeta(t) ? tarjetaDe(t.tarjetaId, settings) : undefined
-      if (tarjeta) { labels.set(t.id!, `${tarjeta.nombre} · mes próximo`); continue }
+      if (tarjeta) { labels.set(t.id!, tarjeta.nombre); continue }
       if (t.tipo !== 'egreso' || t.asignaciones.length === 0) continue
       const linked = t.asignaciones
         .map((a) => byId.get(a.ingresoId))
