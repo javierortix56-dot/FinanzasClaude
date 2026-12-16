@@ -448,6 +448,78 @@ export interface DatosPagos {
   manuales: Transaction[]
 }
 
+/** Un renglón del detalle de consumos: una línea planificada o un consumo registrado */
+export interface ItemConsumo {
+  id: string
+  /** YYYY-MM-DD; null para el resto planificado sin registrar */
+  fecha: string | null
+  descripcion: string
+  monto: number
+  /** Planificado (todavía no es un consumo registrado) */
+  planificado: boolean
+}
+
+/** Lo usado con la tarjeta en una categoría y qué lo compone */
+export interface GrupoConsumo {
+  categoria: string
+  monto: number
+  items: ItemConsumo[]
+}
+
+type Real = DatosPagos['reales'][number] & { id?: string; comercio?: string; descripcion?: string }
+
+/**
+ * Lo usado con la tarjeta que entra en el pago de `mes` (consumos de `previo`,
+ * o del período de cierre), por categoría: lo REAL (consumos registrados) si
+ * el mes ya terminó; mientras está en curso, lo mayor entre lo real y lo
+ * planificado. Categorías sin consumos registrados: lo planificado. Es la
+ * misma regla para el total del pago y para su detalle, así siempre cierran.
+ */
+export function desgloseUsado(
+  plan: Transaction[], reales: Real[], mes: string, moneda: Currency,
+  t: Tarjeta, s: Settings, terminado: boolean,
+): GrupoConsumo[] {
+  const planes = new Map<string, Transaction[]>()
+  for (const c of plan) {
+    if (c.moneda !== moneda || mesPagoDeConsumo(dayOf(c), t) !== mes) continue
+    planes.set(c.categoria, [...(planes.get(c.categoria) ?? []), c])
+  }
+  const realesPor = new Map<string, Real[]>()
+  for (const c of reales) {
+    if (c.moneda !== moneda || mesPagoDeConsumo(c.fecha.slice(0, 10), t) !== mes) continue
+    // Un consumo de una subcategoría cuenta en el grupo si lo planificado está en el grupo
+    const g = getParentGroup(c.categoria, s.categoriasGasto)
+    const k = planes.has(c.categoria) || !g || !planes.has(g.id) ? c.categoria : g.id
+    realesPor.set(k, [...(realesPor.get(k) ?? []), c])
+  }
+  const suma = (xs: { monto: number | string }[]) => r2(xs.reduce((a, x) => a + Number(x.monto), 0))
+  const deReal = (c: Real, i: number): ItemConsumo => ({
+    id: c.id ?? `real-${i}`, fecha: c.fecha.slice(0, 10),
+    descripcion: (c.comercio || c.descripcion || '').trim(), monto: Number(c.monto), planificado: false,
+  })
+  const dePlan = (c: Transaction): ItemConsumo => ({
+    id: c.id ?? `plan-${dayOf(c)}-${c.monto}`, fecha: dayOf(c),
+    descripcion: (c.descripcion ?? '').trim(), monto: c.monto, planificado: true,
+  })
+
+  const grupos: GrupoConsumo[] = []
+  for (const k of new Set([...planes.keys(), ...realesPor.keys()])) {
+    const ps = planes.get(k) ?? []
+    const rs = realesPor.get(k)
+    const p = suma(ps)
+    if (rs === undefined) { grupos.push({ categoria: k, monto: p, items: ps.map(dePlan) }); continue }
+    const r = suma(rs)
+    const items = rs.map(deReal).sort((a, b) => (a.fecha ?? '').localeCompare(b.fecha ?? ''))
+    if (terminado || r >= p) { grupos.push({ categoria: k, monto: r, items }); continue }
+    // Mes en curso con menos registrado que lo planificado: cuenta lo planificado
+    grupos.push({
+      categoria: k, monto: p,
+      items: [...items, { id: `resto-${k}`, fecha: null, descripcion: 'Resto planificado sin registrar', monto: r2(p - r), planificado: true }],
+    })
+  }
+  return grupos.sort((a, b) => b.monto - a.monto)
+}
+
 /** Cálculo puro de los pagos (sin escribir): qué insertar, actualizar y borrar */
 export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, hoy = getCurrentMonth()) {
   const tarjetas = s.tarjetas ?? []
@@ -503,32 +575,8 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
       ...misResumenes.map((r) => mesVto(r)!).filter((m) => m >= hoy),
     )
 
-    /**
-     * Lo usado con la tarjeta que entra en el pago de `mes` (consumos de `previo`,
-     * o del período de cierre): real por categoría cuando hay consumos registrados
-     */
-    const usadoEn = (mes: string, previo: string, moneda: Currency): number => {
-      const plan = new Map<string, number>()
-      for (const c of misConsumos) {
-        if (c.moneda !== moneda || mesPagoDeConsumo(dayOf(c), t) !== mes) continue
-        plan.set(c.categoria, (plan.get(c.categoria) ?? 0) + c.monto)
-      }
-      const real = new Map<string, number>()
-      for (const c of misReales) {
-        if (c.moneda !== moneda || mesPagoDeConsumo(c.fecha.slice(0, 10), t) !== mes) continue
-        const g = getParentGroup(c.categoria, s.categoriasGasto)
-        const k = plan.has(c.categoria) || !g || !plan.has(g.id) ? c.categoria : g.id
-        real.set(k, (real.get(k) ?? 0) + Number(c.monto))
-      }
-      const terminado = previo < hoy
-      let total = 0
-      for (const k of new Set([...plan.keys(), ...real.keys()])) {
-        const p = plan.get(k) ?? 0
-        const r = real.get(k)
-        total += r === undefined ? p : terminado ? r : Math.max(r, p)
-      }
-      return r2(total)
-    }
+    const usadoEn = (mes: string, previo: string, moneda: Currency): number =>
+      r2(desgloseUsado(misConsumos, misReales, mes, moneda, t, s, previo < hoy).reduce((a, g) => a + g.monto, 0))
 
     for (const moneda of monedas) {
       let saldoAnterior = 0
@@ -957,24 +1005,31 @@ export async function eliminarTarjeta(s: Settings, id: string): Promise<number> 
 // ── Detalle de un pago ───────────────────────────────────────────────────────
 
 export interface DetallePago {
-  /** Gastos del mes anterior que componen el pago */
-  consumos: Transaction[]
+  /** Lo usado con la tarjeta, por categoría (suma "Consumos de …") */
+  consumos: GrupoConsumo[]
   /** Sin número: monto del cuadro del resumen que no se puede atribuir a una compra */
   cuotas: { descripcion: string; numero?: number; totalCuotas?: number; monto: number }[]
 }
 
 export async function detallePago(p: PagoTarjeta, s: Settings): Promise<DetallePago> {
-  const periodo = periodoDeConsumos(p.mes, tarjetaDe(p.tarjetaId, s))
-  const [consRes, cuotas] = await Promise.all([
+  const t = tarjetaDe(p.tarjetaId, s)
+  const periodo = periodoDeConsumos(p.mes, t)
+  const [consRes, realRes, cuotas] = await Promise.all([
     supabase.from('movimientos').select('*').is('deleted_at', null)
       .eq('children->>tarjetaId', p.tarjetaId).eq('currency', p.moneda)
       .gte('date', periodo.desde).lte('date', periodo.hasta).order('date'),
+    supabase.from('consumos').select('id, fecha, monto, moneda, categoria, comercio, descripcion, tarjeta_id')
+      .eq('tarjeta_id', p.tarjetaId).eq('moneda', p.moneda)
+      .gte('fecha', periodo.desde).lte('fecha', periodo.hasta).order('fecha'),
     fetchCuotas(),
   ])
   if (consRes.error) throw consRes.error
-  const t = tarjetaDe(p.tarjetaId, s)
+  const plan = (consRes.data ?? []).map(rowToTx).filter(esConsumoTarjeta)
+  // Si la tabla de consumos falla se muestra lo planificado, como el cálculo del pago
+  const reales = (realRes.error ? [] : realRes.data ?? []) as Real[]
+  const previo = shiftMonth(p.mes, -1)
   return {
-    consumos: (consRes.data ?? []).map(rowToTx).filter(esConsumoTarjeta),
+    consumos: t ? desgloseUsado(plan, reales, p.mes, p.moneda, t, s, previo < getCurrentMonth()) : [],
     // Las cuotas salen del cuadro del banco: se muestran compra por compra con
     // las del resumen; si no se pueden detallar, el monto del cuadro tal cual
     cuotas: p.cuotasDelResumen
@@ -1047,24 +1102,27 @@ const nombreMes = (mes: string) => MESES[Number(mes.slice(5, 7)) - 1] ?? mes
  * falta para llegar a él (incluye intereses, comisiones e impuestos).
  * Las líneas siempre suman el total.
  */
+export type ClaveLinea = 'cuotas' | 'consumos' | 'pendiente' | 'intereses' | 'ajuste'
+
 export function presentarPago(p: PagoTarjeta, abono: number) {
   const previo = shiftMonth(p.mes, -1)
   const siguiente = shiftMonth(p.mes, 1)
   const intereses = p.resumen ? 0 : r2(p.interesesEstimados ?? 0)
-  const lineas: { label: string; monto: number }[] = [
-    { label: `Cuotas de ${nombreMes(p.mes)}`, monto: p.cuotas },
-    { label: `Consumos de ${nombreMes(previo)}`, monto: p.consumos },
+  const lineas: { clave: ClaveLinea; label: string; monto: number }[] = [
+    { clave: 'cuotas', label: `Cuotas de ${nombreMes(p.mes)}`, monto: p.cuotas },
+    { clave: 'consumos', label: `Consumos de ${nombreMes(previo)}`, monto: p.consumos },
     {
+      clave: 'pendiente',
       label: p.resumen
         ? `Pendiente de ${nombreMes(previo)} (con intereses y cargos del banco)`
         : `Pendiente de ${nombreMes(previo)}`,
       monto: r2(p.saldoAnterior - intereses),
     },
   ]
-  if (intereses > 0) lineas.push({ label: 'Intereses estimados del pendiente', monto: intereses })
+  if (intereses > 0) lineas.push({ clave: 'intereses', label: 'Intereses estimados del pendiente', monto: intereses })
   // Con resumen: si el banco trae menos que cuotas + consumos registrados, la diferencia se ve
   const ajuste = r2(p.total - lineas.reduce((a, l) => a + l.monto, 0))
-  if (Math.abs(ajuste) >= 0.01) lineas.push({ label: 'Ajuste según el resumen del banco', monto: ajuste })
+  if (Math.abs(ajuste) >= 0.01) lineas.push({ clave: 'ajuste', label: 'Ajuste según el resumen del banco', monto: ajuste })
   const estado = p.resumen
     ? `Total confirmado por el resumen de ${nombreMes(p.resumen.periodo)}`
     : 'Total estimado: se confirma al subir el resumen'

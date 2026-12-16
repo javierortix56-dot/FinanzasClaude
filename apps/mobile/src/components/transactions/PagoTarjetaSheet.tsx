@@ -201,26 +201,53 @@ export default function PagoTarjetaSheet({ open, pago, onClose }: { open: boolea
           {verDetalle ? 'Ocultar' : 'Ver'} qué lo compone
         </button>
         <Collapse open={verDetalle}>
-          <div className="mt-2 space-y-1 text-xs">
-            {!detalle ? <p className="text-gray-400">Cargando…</p> : (
-              <>
-                {detalle.consumos.map((c) => (
-                  <div key={c.id} className="flex justify-between gap-3">
-                    <span className="truncate text-gray-500">
-                      {c.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })} · {c.descripcion || getCatFromSettings(c.categoria, s)?.nombre || '(sin descripción)'}
-                    </span>
-                    <span className={`tabular-nums text-gray-700 ${blur}`}>{formatAmount(c.monto, c.moneda)}</span>
-                  </div>
-                ))}
-                {detalle.cuotas.map((c, i) => (
-                  <div key={i} className="flex justify-between gap-3">
-                    <span className="truncate text-gray-500">{c.descripcion}{c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}</span>
-                    <span className={`tabular-nums text-gray-700 ${blur}`}>{formatAmount(c.monto, p.moneda)}</span>
-                  </div>
-                ))}
-                {detalle.consumos.length === 0 && detalle.cuotas.length === 0 && <p className="text-gray-400">Sin consumos ni cuotas: es saldo anterior.</p>}
-              </>
-            )}
+          <div className="mt-3 space-y-4 text-xs">
+            {!detalle ? <p className="text-gray-400">Cargando…</p> : lineas.filter((l) => l.monto !== 0).map((l) => (
+              <section key={l.clave}>
+                <div className="flex justify-between gap-3 text-[13px] font-semibold text-gray-800">
+                  <span>{l.label}</span>
+                  <span className={`tabular-nums ${blur}`}>{formatAmount(l.monto, p.moneda)}</span>
+                </div>
+                <div className="mt-1.5 space-y-1 border-l-2 border-hairline pl-3">
+                  {l.clave === 'cuotas' && (detalle.cuotas.length === 0
+                    ? <p className="text-gray-400">Sin detalle de las cuotas.</p>
+                    : detalle.cuotas.map((c, i) => (
+                      <Renglon key={i} texto={`${c.descripcion}${c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}`} monto={formatAmount(c.monto, p.moneda)} blur={blur} />
+                    )))}
+                  {l.clave === 'consumos' && (detalle.consumos.length === 0
+                    ? <p className="text-gray-400">Sin consumos registrados ni planificados con la tarjeta.</p>
+                    : detalle.consumos.map((g) => (
+                      <div key={g.categoria} className="space-y-1 pb-1">
+                        <div className="flex justify-between gap-3 font-semibold text-gray-700">
+                          <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
+                          <span className={`tabular-nums ${blur}`}>{formatAmount(g.monto, p.moneda)}</span>
+                        </div>
+                        {g.items.map((it) => (
+                          <Renglon key={it.id}
+                            texto={`${it.fecha ? `${Number(it.fecha.slice(8, 10))}/${Number(it.fecha.slice(5, 7))} · ` : ''}${it.descripcion || '(sin descripción)'}`}
+                            nota={it.planificado && it.fecha ? 'planificado' : undefined}
+                            monto={formatAmount(it.monto, p.moneda)} blur={blur} />
+                        ))}
+                      </div>
+                    )))}
+                  {l.clave === 'pendiente' && (
+                    <p className="text-gray-500">
+                      {p.resumen
+                        ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
+                        : `Lo que no se abonó del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
+                    </p>
+                  )}
+                  {l.clave === 'intereses' && (
+                    <p className="text-gray-500">
+                      Interés de un mes sobre el pendiente{p.temEstimada ? ` (${tasa(p.temEstimada)} % mensual + IVA)` : ''}. Se confirma con el resumen.
+                    </p>
+                  )}
+                  {l.clave === 'ajuste' && (
+                    <p className="text-gray-500">Diferencia entre el saldo del resumen y lo registrado en la app.</p>
+                  )}
+                </div>
+              </section>
+            ))}
           </div>
         </Collapse>
       </div>
@@ -324,5 +351,16 @@ export default function PagoTarjetaSheet({ open, pago, onClose }: { open: boolea
         </div>
       </div>
     </Sheet>
+  )
+}
+
+function Renglon({ texto, nota, monto, blur }: { texto: string; nota?: string; monto: string; blur: string }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <span className="min-w-0 truncate text-gray-500">
+        {texto}{nota && <span className="text-gray-400"> · {nota}</span>}
+      </span>
+      <span className={`shrink-0 tabular-nums text-gray-700 ${blur}`}>{monto}</span>
+    </div>
   )
 }

@@ -711,24 +711,59 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
           {verDetalle ? 'Ocultar' : 'Ver'} qué lo compone
         </button>
         <Collapse open={verDetalle}>
-          <div className="mt-2 space-y-1 text-xs">
-            {!detalle ? <p className="text-muted">Cargando…</p> : (
-              <>
-                {detalle.consumos.map((c) => (
-                  <div key={c.id} className="flex justify-between gap-3">
-                    <span className="truncate text-muted">{c.fecha.toDate().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })} · {c.descripcion || '(sin descripción)'}</span>
-                    <MoneyText amount={c.monto} currency={c.moneda} />
-                  </div>
-                ))}
-                {detalle.cuotas.map((c, i) => (
-                  <div key={i} className="flex justify-between gap-3">
-                    <span className="truncate text-muted">{c.descripcion}{c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}</span>
-                    <MoneyText amount={c.monto} currency={p.moneda} />
-                  </div>
-                ))}
-                {detalle.consumos.length === 0 && detalle.cuotas.length === 0 && <p className="text-muted">Sin consumos ni cuotas: es saldo anterior.</p>}
-              </>
-            )}
+          <div className="mt-3 space-y-4 text-xs">
+            {!detalle ? <p className="text-muted">Cargando…</p> : lineas.filter((l) => l.monto !== 0).map((l) => (
+              <section key={l.clave}>
+                <div className="flex justify-between gap-3 text-[13px] font-semibold">
+                  <span>{l.label}</span>
+                  <MoneyText amount={l.monto} currency={p.moneda} />
+                </div>
+                <div className="mt-1.5 space-y-1 border-l-2 border-hairline pl-3">
+                  {l.clave === 'cuotas' && (detalle.cuotas.length === 0
+                    ? <p className="text-muted-2">Sin detalle de las cuotas.</p>
+                    : detalle.cuotas.map((c, i) => (
+                      <div key={i} className="flex justify-between gap-3">
+                        <span className="min-w-0 truncate text-muted">{c.descripcion}{c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}</span>
+                        <MoneyText amount={c.monto} currency={p.moneda} />
+                      </div>
+                    )))}
+                  {l.clave === 'consumos' && (detalle.consumos.length === 0
+                    ? <p className="text-muted-2">Sin consumos registrados ni planificados con la tarjeta.</p>
+                    : detalle.consumos.map((g) => (
+                      <div key={g.categoria} className="space-y-1 pb-1">
+                        <div className="flex justify-between gap-3 font-semibold">
+                          <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
+                          <MoneyText amount={g.monto} currency={p.moneda} />
+                        </div>
+                        {g.items.map((it) => (
+                          <div key={it.id} className="flex justify-between gap-3">
+                            <span className="min-w-0 truncate text-muted">
+                              {it.fecha ? `${Number(it.fecha.slice(8, 10))}/${Number(it.fecha.slice(5, 7))} · ` : ''}{it.descripcion || '(sin descripción)'}
+                              {it.planificado && it.fecha && <span className="text-muted-2"> · planificado</span>}
+                            </span>
+                            <MoneyText amount={it.monto} currency={p.moneda} />
+                          </div>
+                        ))}
+                      </div>
+                    )))}
+                  {l.clave === 'pendiente' && (
+                    <p className="text-muted">
+                      {p.resumen
+                        ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
+                        : `Lo que no se abonó del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
+                    </p>
+                  )}
+                  {l.clave === 'intereses' && (
+                    <p className="text-muted">
+                      Interés de un mes sobre el pendiente{p.temEstimada ? ` (${p.temEstimada.toLocaleString('es-AR', { maximumFractionDigits: 2 })} % mensual + IVA)` : ''}. Se confirma con el resumen.
+                    </p>
+                  )}
+                  {l.clave === 'ajuste' && (
+                    <p className="text-muted">Diferencia entre el saldo del resumen y lo registrado en la app.</p>
+                  )}
+                </div>
+              </section>
+            ))}
           </div>
         </Collapse>
       </div>
