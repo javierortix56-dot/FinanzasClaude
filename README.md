@@ -521,7 +521,7 @@ Navegación inferior: **Resumen** · **Cuentas** · (FAB **+**) · **Análisis**
 Header compacto con avatar J&M, navegación de mes (◀ ▶), pills con los tipos de cambio actuales y botón de **ojo** para ocultar/mostrar montos (blur, modo privacidad). Debajo, el balance del mes en moneda base + ingresos / egresos / conversión a USD.
 
 - **Pestaña Movimientos:** buscador + `TAccountView` con sub-pestañas Ingresos/Egresos. Cada ítem soporta **swipe**: izquierda para ejecutar/desejecutar, derecha para menú de acciones (editar, clonar a otro mes, eliminar).
-- **Pestaña Asignación:** agrupa los egresos bajo el ingreso al que fueron asignados. Permite **auto-asignar** (distribuye egresos al ingreso más cercano por fecha), **selección múltiple + reasignación masiva** y **desasignar**. Grupo "Sin asignar" destacado.
+- **Pestaña Asignación:** agrupa los egresos bajo el ingreso al que fueron asignados. Permite **auto-asignar** (distribuye egresos al ingreso más cercano por fecha sin exceder el disponible; si no alcanza, el egreso más grande queda asignado en parte), **selección múltiple + reasignación masiva** y **desasignar**. Grupo "Sin asignar" destacado.
 
 ### Nueva transacción (FAB)
 Modal para crear/editar: tipo (ingreso/egreso), categoría del árbol, monto + moneda, fecha, marcar ejecutado, asignar a un ingreso (egresos), vincular a activo de ahorro (ingresos), etiquetas y nota.
