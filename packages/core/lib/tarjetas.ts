@@ -16,6 +16,7 @@
 //   - caja / balance / ingresos: cuentan los pagos, no los consumos con tarjeta
 //   - análisis por categoría y presupuestos: cuentan los consumos, no los pagos
 import { supabase } from './supabase'
+import { agruparAbonos, fusionarAbonos } from './abonos'
 import { rowToTx, txToRow } from './transactions'
 import { fetchCuotas, cuotaEnMes, updateCompraCuotas } from './cuotas'
 import { updateSettings } from './settings'
@@ -159,9 +160,9 @@ export function abonosDe(tx: Transaction): AbonoTarjeta[] {
 export async function guardarAbonos(tx: Transaction, abonos: AbonoTarjeta[]): Promise<void> {
   const p = tx.pagoTarjeta
   if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
-  const limpios = abonos
-    .filter((a) => a.monto > 0)
-    .map((a) => ({ ...a, monto: r2(a.monto) }))
+  // Las partes de un abono que vuelven a quedar en el mismo ingreso (o las dos
+  // sin asignar) se unen en un solo abono
+  const limpios = fusionarAbonos(abonos.filter((a) => a.monto > 0))
     .sort((a, b) => a.fecha.localeCompare(b.fecha))
   const monto = totalAbonos(limpios)
   const asignaciones = asignacionesDeAbonos(limpios)
@@ -201,7 +202,8 @@ const diaLocal = (iso: string) => {
 export function dividirPorAbonos(txs: Transaction[]): Transaction[] {
   const out: Transaction[] = []
   for (const t of txs) {
-    const abonos = t.pagoTarjeta && t.id ? abonosDe(t) : []
+    // Abonos que no se distinguen (mismo día, estado e ingreso) van en una sola fila
+    const abonos = t.pagoTarjeta && t.id ? agruparAbonos(abonosDe(t)) : []
     if (abonos.length < 2) { out.push(t); continue }
     const ordenados = [...abonos].sort((a, b) => a.fecha.localeCompare(b.fecha))
     ordenados.forEach((a, i) => {
@@ -213,7 +215,7 @@ export function dividirPorAbonos(txs: Transaction[]): Transaction[] {
         fecha: { toDate: () => new Date(fecha) },
         ejecutado: a.pagado,
         asignaciones: a.ingresoId ? [{ ingresoId: a.ingresoId, monto: a.monto }] : [],
-        abonoDe: { pagoId: t.id!, abonoId: a.id, n: i + 1, de: ordenados.length },
+        abonoDe: { pagoId: t.id!, abonoId: a.id, abonoIds: a.ids, n: i + 1, de: ordenados.length },
       })
     })
   }
@@ -237,8 +239,8 @@ const conIdsPropios = (abonos: AbonoTarjeta[]) =>
 export async function alternarAbono(fila: Transaction, txs: Transaction[]): Promise<void> {
   const pago = movimientoDeFila(fila, txs)
   if (!fila.abonoDe || pago === fila) throw new Error('No es la fila de un abono')
-  const id = fila.abonoDe.abonoId
-  await guardarAbonos(pago, conIdsPropios(abonosDe(pago).map((a) => (a.id === id ? { ...a, pagado: !a.pagado } : a))))
+  const ids = new Set(fila.abonoDe.abonoIds ?? [fila.abonoDe.abonoId])
+  await guardarAbonos(pago, conIdsPropios(abonosDe(pago).map((a) => (ids.has(a.id) ? { ...a, pagado: !a.pagado } : a))))
 }
 
 /**
@@ -253,7 +255,7 @@ export async function asignarFilasDeAbono(
   for (const { fila, ingresoId } of cambios) {
     if (!fila.abonoDe) continue
     const m = porPago.get(fila.abonoDe.pagoId) ?? new Map()
-    m.set(fila.abonoDe.abonoId, ingresoId)
+    for (const id of fila.abonoDe.abonoIds ?? [fila.abonoDe.abonoId]) m.set(id, ingresoId)
     porPago.set(fila.abonoDe.pagoId, m)
   }
   const previos: { pago: Transaction; abonos: AbonoTarjeta[] }[] = []
