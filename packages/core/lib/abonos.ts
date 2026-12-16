@@ -33,5 +33,34 @@ export function reasignarAbonos(abonos: AbonoTarjeta[], asignaciones: Asignacion
     }
     if (falta > 0.005) parte(falta, null)
   }
+  return fusionarAbonos(out)
+}
+
+/**
+ * Une los abonos que ya no se distinguen: misma fecha, mismo estado (pagado o
+ * pendiente) y mismo ingreso (o ambos sin asignar). Pasa cuando un abono se
+ * dividió entre dos ingresos y después sus partes vuelven a quedar juntas (al
+ * reasignar o desasignar). Conserva el id de la primera parte y, en `ids`, los
+ * de todas las que se unieron.
+ */
+export function agruparAbonos(abonos: AbonoTarjeta[]): (AbonoTarjeta & { ids: string[] })[] {
+  const out: (AbonoTarjeta & { ids: string[] })[] = []
+  const porClave = new Map<string, AbonoTarjeta & { ids: string[] }>()
+  for (const a of abonos) {
+    const clave = `${a.fecha}|${a.pagado}|${a.ingresoId ?? ''}`
+    const previo = porClave.get(clave)
+    if (previo) {
+      previo.monto = r2(previo.monto + a.monto)
+      previo.ids.push(a.id)
+      continue
+    }
+    const nuevo = { ...a, monto: r2(a.monto), ids: [a.id] }
+    porClave.set(clave, nuevo)
+    out.push(nuevo)
+  }
   return out
 }
+
+/** agruparAbonos, para guardar (sin la lista de ids) */
+export const fusionarAbonos = (abonos: AbonoTarjeta[]): AbonoTarjeta[] =>
+  agruparAbonos(abonos).map(({ id, fecha, monto, ingresoId, pagado }) => ({ id, fecha, monto, ingresoId, pagado }))

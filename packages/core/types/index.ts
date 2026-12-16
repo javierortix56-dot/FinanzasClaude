@@ -63,8 +63,9 @@ export interface Transaction {
   /**
    * Solo en pantalla: fila de UN abono de un pago de tarjeta con varios abonos
    * (ver dividirPorAbonos en lib/tarjetas.ts). No se guarda; id es `${pagoId}~${abonoId}`.
+   * abonoIds: todos los abonos que la fila une (partes que quedaron juntas).
    */
-  abonoDe?: { pagoId: string; abonoId: string; n: number; de: number }
+  abonoDe?: { pagoId: string; abonoId: string; abonoIds?: string[]; n: number; de: number }
 }
 
 /** Tarjeta de crédito (se configura en Ajustes) */
