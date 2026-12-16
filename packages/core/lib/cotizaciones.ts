@@ -2,13 +2,15 @@
 //   ARS/USD: valor del día con varias fuentes en cascada (dolarapi.com,
 //            criptoya.com, bluelytics.com.ar, argentinadatos.com) para no
 //            depender de un solo servicio + argentinadatos.com (histórico diario)
-//   COP/USD: TRM oficial de la Superfinanciera vía datos.gov.co (histórico)
+//   COP/USD: TRM oficial de la Superfinanciera vía datos.gov.co (histórico), o
+//            compra/venta de mercado vía co.dolarapi.com (solo cotización del día)
+// Para cada divisa se elige qué precio se usa: compra, venta o promedio.
 // Todas son APIs públicas, gratuitas y con CORS abierto.
 //
 // El resultado se guarda en la configuración compartida: `tipoCambio` (hoy) y
 // `historialTipoCambio` (promedio de cada mes pasado). Las conversiones usan
 // la cotización del mes de cada movimiento (ver currency.ts).
-import { ExchangeRateRecord, FuenteCambio, Settings } from '../types'
+import { ExchangeRateRecord, FuenteCambio, PrecioCambio, PrecioCambioCOP, PreciosCambio, Settings } from '../types'
 import { updateSettings } from './settings'
 import { shiftMonth } from './constants'
 
@@ -71,50 +73,72 @@ const redondear = (n: number) => Math.round(n * 100) / 100
 
 type Casa = Exclude<FuenteCambio, 'manual'>
 
+/** Las dos puntas de una cotización; null si la fuente no trae esa punta */
+interface Par { compra: number | null; venta: number | null }
+
 interface FuenteARS {
   nombre: string
   url: (casa: Casa) => string | null
-  /** Precio de venta para la casa pedida; null si la respuesta no lo trae */
+  /** Compra y venta para la casa pedida; null si la respuesta no trae ninguna */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  venta: (json: any, casa: Casa) => number | null
+  par: (json: any, casa: Casa) => Par | null
 }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
+
+export const PRECIOS_DEFAULT: PreciosCambio = { ARS: 'venta', COP: 'trm' }
+
+/** Punta pedida de un par; null si falta alguna de las necesarias */
+function elegir(par: Par | null, precio: PrecioCambio): number | null {
+  if (!par) return null
+  if (precio === 'compra') return par.compra
+  if (precio === 'venta') return par.venta
+  return par.compra !== null && par.venta !== null ? (par.compra + par.venta) / 2 : null
+}
 
 /** En orden de preferencia: se usa la primera que responda con un valor válido */
 const FUENTES_ARS: FuenteARS[] = [
   {
     nombre: 'dolarapi.com',
     url: (casa) => `https://dolarapi.com/v1/dolares/${CASA[casa]}`,
-    venta: (j) => num(j?.venta),
+    par: (j) => ({ compra: num(j?.compra), venta: num(j?.venta) }),
   },
   {
     nombre: 'criptoya.com',
     url: () => 'https://criptoya.com/api/dolar',
-    venta: (j, casa) =>
-      casa === 'mep' ? num(j?.mep?.al30?.ci?.price) ?? num(j?.mep?.al30?.['24hs']?.price)
-      : num(j?.[casa]?.ask) ?? num(j?.[casa]?.price),
+    par: (j, casa) => {
+      if (casa === 'mep') {
+        // Cotiza un único precio de bono: no distingue compra de venta
+        const p = num(j?.mep?.al30?.ci?.price) ?? num(j?.mep?.al30?.['24hs']?.price)
+        return { compra: p, venta: p }
+      }
+      const c = j?.[casa]
+      return { compra: num(c?.bid) ?? num(c?.price), venta: num(c?.ask) ?? num(c?.price) }
+    },
   },
   {
     nombre: 'bluelytics.com.ar',
     // No publica MEP
     url: (casa) => (casa === 'mep' ? null : 'https://api.bluelytics.com.ar/v2/latest'),
-    venta: (j, casa) => num(j?.[casa]?.value_sell),
+    par: (j, casa) => ({ compra: num(j?.[casa]?.value_buy), venta: num(j?.[casa]?.value_sell) }),
   },
   {
     nombre: 'argentinadatos.com',
     // Histórico completo (~500 KB): último recurso, se toma el dato más reciente
     url: (casa) => `https://api.argentinadatos.com/v1/cotizaciones/dolares/${CASA[casa]}`,
-    venta: (j) => (Array.isArray(j) && j.length ? num(j[j.length - 1]?.venta) : null),
+    par: (j) => {
+      const u = Array.isArray(j) && j.length ? j[j.length - 1] : null
+      return u ? { compra: num(u.compra), venta: num(u.venta) } : null
+    },
   },
 ]
 
-async function ventaDe(f: FuenteARS, casa: Casa): Promise<number> {
+async function precioDe(f: FuenteARS, casa: Casa, precio: PrecioCambio): Promise<number> {
   const url = f.url(casa)
   if (!url) throw new Error(`${f.nombre} no publica el dólar ${casa}`)
   const timeout = f.nombre === 'argentinadatos.com' ? TIMEOUT_HISTORICO_MS : TIMEOUT_HOY_MS
-  const v = f.venta(await getJSON(url, timeout), casa)
-  if (v === null) throw new Error(`${f.nombre}: respuesta sin valor para ${casa}`)
+  const v = elegir(f.par(await getJSON(url, timeout), casa), precio)
+  if (v === null) throw new Error(`${f.nombre}: respuesta sin ${precio} para ${casa}`)
   return v
 }
 
@@ -123,18 +147,32 @@ async function ventaDe(f: FuenteARS, casa: Casa): Promise<number> {
  * fuentes livianas y usa la de mayor preferencia que respondió; solo si
  * fallan todas descarga el histórico de argentinadatos y toma el último dato.
  */
-async function fetchARSHoy(casa: Casa): Promise<number> {
+async function fetchARSHoy(casa: Casa, precio: PrecioCambio): Promise<number> {
   const livianas = FUENTES_ARS.slice(0, -1)
-  const res = await Promise.allSettled(livianas.map((f) => ventaDe(f, casa)))
+  const res = await Promise.allSettled(livianas.map((f) => precioDe(f, casa, precio)))
   const i = res.findIndex((r) => r.status === 'fulfilled')
   if (i >= 0) {
     if (i > 0) console.warn(`[cotizaciones] dólar ${casa} tomado de ${livianas[i].nombre} (fallaron las anteriores)`)
     return (res[i] as PromiseFulfilledResult<number>).value
   }
   const ultimo = FUENTES_ARS[FUENTES_ARS.length - 1]
-  const v = await ventaDe(ultimo, casa)
+  const v = await precioDe(ultimo, casa, precio)
   console.warn(`[cotizaciones] dólar ${casa} tomado de ${ultimo.nombre} (fallaron las demás)`)
   return v
+}
+
+/** COP por USD del día: TRM oficial o compra/venta de mercado (co.dolarapi.com) */
+async function fetchCOPHoy(precio: PrecioCambioCOP): Promise<number> {
+  if (precio === 'trm') {
+    const r = await getJSON<{ valor: string }[]>('https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC', TIMEOUT_HOY_MS)
+    const v = parseFloat(r[0]?.valor ?? '')
+    if (!(v > 0)) throw new Error('TRM sin valor')
+    return redondear(v)
+  }
+  const j = await getJSON<{ compra?: number; venta?: number }>('https://co.dolarapi.com/v1/cotizaciones/usd', TIMEOUT_HOY_MS)
+  const v = elegir({ compra: num(j?.compra), venta: num(j?.venta) }, precio)
+  if (v === null) throw new Error(`co.dolarapi.com: respuesta sin ${precio}`)
+  return redondear(v)
 }
 
 export interface CotizacionesHoy { ARS_USD: number; COP_USD: number }
@@ -150,14 +188,14 @@ export type MonedaCotizada = 'ARS' | 'COP'
 export async function fetchCotizacionesHoy(
   fuente: Casa,
   previo?: CotizacionesHoy,
+  precios: PreciosCambio = PRECIOS_DEFAULT,
 ): Promise<CotizacionesHoy & { fallidas: MonedaCotizada[] }> {
   const [ars, cop] = await Promise.allSettled([
-    fetchARSHoy(fuente),
-    getJSON<{ valor: string }[]>('https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC', TIMEOUT_HOY_MS),
+    fetchARSHoy(fuente, precios.ARS),
+    fetchCOPHoy(precios.COP),
   ])
   const arsNuevo = ars.status === 'fulfilled' ? ars.value : null
-  const copRaw = cop.status === 'fulfilled' ? parseFloat(cop.value[0]?.valor ?? '') : NaN
-  const copNuevo = copRaw > 0 ? redondear(copRaw) : null
+  const copNuevo = cop.status === 'fulfilled' ? cop.value : null
   const ARS_USD = arsNuevo ?? previo?.ARS_USD
   const COP_USD = copNuevo ?? previo?.COP_USD
   if (!(ARS_USD && ARS_USD > 0) || !(COP_USD && COP_USD > 0)) throw new Error('cotización no disponible')
@@ -171,11 +209,12 @@ export async function fetchCotizacionesHoy(
 export async function fetchPromediosMensuales(
   fuente: Casa,
   meses: string[],
+  precioARS: PrecioCambio = 'venta',
 ): Promise<ExchangeRateRecord[]> {
   if (meses.length === 0) return []
   const desde = [...meses].sort()[0]
   const [arsRes, copRes] = await Promise.allSettled([
-    getJSON<{ fecha: string; venta: number }[]>(
+    getJSON<{ fecha: string; compra?: number; venta?: number }[]>(
       `https://api.argentinadatos.com/v1/cotizaciones/dolares/${CASA[fuente]}`,
       TIMEOUT_HISTORICO_MS,
     ),
@@ -186,13 +225,15 @@ export async function fetchPromediosMensuales(
   ])
   // Sin las dos fuentes no se puede armar ningún promedio: los meses quedan
   // pendientes y se reintentan en la próxima sincronización.
+  // El historial de COP es siempre la TRM: no hay serie gratuita de compra/venta.
   if (arsRes.status !== 'fulfilled' || copRes.status !== 'fulfilled') return []
   const ars = arsRes.value
   const cop = copRes.value
   const arsPorMes = new Map<string, number[]>()
   for (const r of ars) {
     const m = r.fecha?.slice(0, 7)
-    if (m && m >= desde) arsPorMes.set(m, [...(arsPorMes.get(m) ?? []), r.venta])
+    const v = elegir({ compra: num(r.compra), venta: num(r.venta) }, precioARS)
+    if (m && m >= desde && v !== null) arsPorMes.set(m, [...(arsPorMes.get(m) ?? []), v])
   }
   const copPorMes = new Map<string, number[]>()
   for (const r of cop) {
@@ -203,7 +244,7 @@ export async function fetchPromediosMensuales(
   for (const mes of meses) {
     const a = promedio(arsPorMes.get(mes) ?? [])
     const c = promedio(copPorMes.get(mes) ?? [])
-    if (a && c) out.push({ mes, ARS_USD: redondear(a), COP_USD: redondear(c), fuente })
+    if (a && c) out.push({ mes, ARS_USD: redondear(a), COP_USD: redondear(c), fuente, precioARS })
   }
   return out
 }
@@ -232,20 +273,24 @@ export function syncCotizaciones(s: Settings, { force = false } = {}): Promise<R
   if (enCurso) return enCurso
   enCurso = (async (): Promise<ResultadoSync> => {
     const fuente = s.fuenteCambio ?? 'mep'
+    const precios = s.precioCambio ?? PRECIOS_DEFAULT
     if (fuente === 'manual') return { estado: 'omitido', fallidas: [] }
 
     const actual = mesActual()
     const pasados = Array.from({ length: MESES_HISTORIAL }, (_, i) => shiftMonth(actual, -(MESES_HISTORIAL - i)))
     // Un mes pasado se (re)calcula si no tiene registro o si vino de otra fuente
-    // (carga manual o cambio de MEP a oficial/blue).
-    const faltantes = pasados.filter((m) => s.historialTipoCambio?.find((h) => h.mes === m)?.fuente !== fuente)
+    // (carga manual o cambio de MEP a oficial/blue) o con otro precio ARS.
+    const faltantes = pasados.filter((m) => {
+      const h = s.historialTipoCambio?.find((x) => x.mes === m)
+      return h?.fuente !== fuente || (h.precioARS ?? 'venta') !== precios.ARS
+    })
 
     const reciente = s.cambioActualizado && Date.now() - new Date(s.cambioActualizado).getTime() < INTERVALO_MS
     if (!force && reciente) return { estado: 'omitido', fallidas: [] }
 
     const [hoy, nuevos] = await Promise.all([
-      fetchCotizacionesHoy(fuente, s.tipoCambio),
-      fetchPromediosMensuales(fuente, faltantes),
+      fetchCotizacionesHoy(fuente, s.tipoCambio, precios),
+      fetchPromediosMensuales(fuente, faltantes, precios.ARS),
     ])
     const completa = hoy.fallidas.length === 0
     // Ninguna respondió (había valores previos, por eso no lanzó): no hay nada nuevo de hoy
@@ -279,6 +324,18 @@ export async function cambiarFuenteCambio(s: Settings, fuente: FuenteCambio): Pr
   return syncCotizaciones({ ...s, fuenteCambio: fuente }, { force: true })
 }
 
+/** Cambia el precio (compra/venta/promedio/TRM) de una divisa y recalcula hoy + historial ARS */
+export async function cambiarPrecioCambio(
+  s: Settings,
+  moneda: MonedaCotizada,
+  precio: PrecioCambioCOP,
+): Promise<ResultadoSync> {
+  const precioCambio = { ...(s.precioCambio ?? PRECIOS_DEFAULT), [moneda]: precio } as PreciosCambio
+  await updateSettings('shared', { precioCambio })
+  if ((s.fuenteCambio ?? 'mep') === 'manual') return { estado: 'omitido', fallidas: [] }
+  return syncCotizaciones({ ...s, precioCambio }, { force: true })
+}
+
 const NOMBRE_MONEDA: Record<MonedaCotizada, string> = { ARS: 'el dólar (ARS)', COP: 'la TRM (COP)' }
 
 /** Texto para el usuario según el resultado; null si no hay nada que avisar */
@@ -309,6 +366,16 @@ export const FUENTES_CAMBIO: { value: FuenteCambio; label: string; detalle: stri
   { value: 'oficial', label: 'Oficial', detalle: 'Dólar oficial · TRM para COP' },
   { value: 'blue', label: 'Blue', detalle: 'Dólar blue · TRM para COP' },
   { value: 'manual', label: 'Manual', detalle: 'Se cargan a mano y se usan para todos los meses sin historial' },
+]
+
+export const PRECIOS_ARS: { value: PrecioCambio; label: string }[] = [
+  { value: 'compra', label: 'Compra' },
+  { value: 'venta', label: 'Venta' },
+  { value: 'promedio', label: 'Promedio' },
+]
+export const PRECIOS_COP: { value: PrecioCambioCOP; label: string }[] = [
+  { value: 'trm', label: 'TRM' },
+  ...PRECIOS_ARS,
 ]
 
 /** "hace 5 min", "hace 3 h", "hace 2 días" */
