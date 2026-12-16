@@ -624,7 +624,7 @@ export default function AjustesPage() {
                         {p.colores.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}
                       </span>
                       <span className="block mt-2 text-sm font-semibold text-gray-900">{p.label}</span>
-                      <span className="block text-[10px] text-gray-400 truncate">{p.desc}</span>
+                      <span className="block text-[10px] text-gray-400 leading-snug">{p.desc}</span>
                     </button>
                   )
                 })}
