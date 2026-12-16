@@ -8,7 +8,7 @@ import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import {
-  abonosDe, detallePago, guardarAbonos, nuevoIdAbono, presentarPago, tarjetaDe, vencimientoDe,
+  abonosDe, agruparPorComercio, detallePago, guardarAbonos, nuevoIdAbono, presentarPago, tarjetaDe, vencimientoDe,
   type DetallePago,
 } from '@finanzas/core/lib/tarjetas'
 import { formatAmount, getCatFromSettings, monthLabel, shiftMonth, fechaCorta } from '@finanzas/core/lib/constants'
@@ -52,14 +52,21 @@ export default function PagoTarjetaSheet({ open, pago, onClose }: { open: boolea
   const [abonos, setAbonos] = useState<AbonoForm[]>(() => desdePago(pago))
   const [tocado, setTocado] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [verDetalle, setVerDetalle] = useState(false)
+  /** Renglones abiertos: 'consumos', 'cuotas'… y 'cat:<id>' para cada categoría */
+  const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set())
+  const verDetalle = abiertos.size > 0
+  const alternar = (k: string) => setAbiertos((xs) => {
+    const n = new Set(xs)
+    if (n.has(k)) n.delete(k); else n.add(k)
+    return n
+  })
   const [detalle, setDetalle] = useState<DetallePago | null>(null)
 
   // Al abrir otro pago se reinicia el formulario
   useEffect(() => {
     setAbonos(desdePago(pago))
     setTocado(false)
-    setVerDetalle(false)
+    setAbiertos(new Set())
     setDetalle(null)
   }, [pago])
 
@@ -175,12 +182,75 @@ export default function PagoTarjetaSheet({ open, pago, onClose }: { open: boolea
       </div>
 
       <div className="rounded-2xl bg-gray-500/[0.06] p-4 space-y-2 text-sm">
-        {lineas.map((l) => (
-          <div key={l.label} className={`flex justify-between gap-3 ${l.monto === 0 ? 'text-gray-400' : 'text-gray-700'}`}>
-            <span>{l.label}</span>
-            <span className={`tabular-nums ${blur}`}>{formatAmount(l.monto, p.moneda)}</span>
-          </div>
-        ))}
+        {lineas.map((l) => {
+          const abierto = abiertos.has(l.clave)
+          return (
+            <div key={l.clave}>
+              <button type="button" onClick={() => l.monto !== 0 && alternar(l.clave)} aria-expanded={abierto}
+                className={`w-full flex items-center justify-between gap-3 text-left ${l.monto === 0 ? 'text-gray-400' : 'text-gray-700'}`}>
+                <span className="flex items-center gap-1 min-w-0">
+                  <span>{l.label}</span>
+                  {l.monto !== 0 && <ChevronDown size={14} className={`shrink-0 text-gray-400 transition-transform ${abierto ? 'rotate-180' : ''}`} />}
+                </span>
+                <span className={`tabular-nums ${blur}`}>{formatAmount(l.monto, p.moneda)}</span>
+              </button>
+              <Collapse open={abierto}>
+                <div className="mt-1.5 mb-1 space-y-1 border-l-2 border-hairline pl-3 text-xs">
+                  {!detalle ? <p className="text-gray-400">Cargando…</p> : (
+                    <>
+                      {l.clave === 'cuotas' && (detalle.cuotas.length === 0
+                        ? <p className="text-gray-400">Sin detalle de las cuotas.</p>
+                        : detalle.cuotas.map((c, i) => (
+                          <Renglon key={i} texto={`${c.descripcion}${c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}`} monto={formatAmount(c.monto, p.moneda)} blur={blur} />
+                        )))}
+                      {l.clave === 'consumos' && (detalle.consumos.length === 0
+                        ? <p className="text-gray-400">Sin consumos registrados ni planificados con la tarjeta.</p>
+                        : detalle.consumos.map((g) => {
+                          const k = `cat:${g.categoria}`
+                          const comercios = agruparPorComercio(g.items)
+                          const abre = abiertos.has(k)
+                          return (
+                            <div key={g.categoria}>
+                              <button type="button" onClick={() => alternar(k)} aria-expanded={abre}
+                                className="w-full flex items-center justify-between gap-3 text-left text-gray-600">
+                                <span className="flex items-center gap-1 min-w-0">
+                                  <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
+                                  <ChevronDown size={12} className={`shrink-0 text-gray-400 transition-transform ${abre ? 'rotate-180' : ''}`} />
+                                </span>
+                                <span className={`shrink-0 tabular-nums ${blur}`}>{formatAmount(g.monto, p.moneda)}</span>
+                              </button>
+                              <Collapse open={abre}>
+                                <div className="mt-1 mb-1.5 space-y-0.5 pl-3">
+                                  {comercios.map((c) => (
+                                    <Renglon key={c.nombre} texto={c.nombre}
+                                      nota={c.planificado ? (c.cantidad > 1 ? `${c.cantidad} líneas` : undefined) : c.cantidad > 1 ? `${c.cantidad} compras` : undefined}
+                                      monto={formatAmount(c.monto, p.moneda)} blur={blur} />
+                                  ))}
+                                </div>
+                              </Collapse>
+                            </div>
+                          )
+                        }))}
+                      {l.clave === 'pendiente' && (
+                        <p className="text-gray-500">
+                          {p.resumen
+                            ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
+                            : `Lo que no cubren los abonos del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
+                        </p>
+                      )}
+                      {l.clave === 'intereses' && (
+                        <p className="text-gray-500">
+                          Interés de un mes sobre el pendiente{p.temEstimada ? ` (${tasa(p.temEstimada)} % mensual + IVA)` : ''}. Se confirma con el resumen.
+                        </p>
+                      )}
+                      {l.clave === 'ajuste' && <p className="text-gray-500">Diferencia entre el saldo del resumen y lo registrado en la app.</p>}
+                    </>
+                  )}
+                </div>
+              </Collapse>
+            </div>
+          )
+        })}
         <div className="flex justify-between border-t border-hairline pt-2 font-semibold text-gray-900">
           <span>Total a pagar</span>
           <span className={`tabular-nums ${blur}`}>{formatAmount(p.total, p.moneda)}</span>
@@ -193,63 +263,6 @@ export default function PagoTarjetaSheet({ open, pago, onClose }: { open: boolea
         )}
         <p className={`text-[11px] font-semibold ${confirmado ? 'text-emerald-600' : 'text-gray-400'}`}>{estado}</p>
         {planificado !== null && <p className="text-[11px] text-gray-500">Planificó pagar <span className={blur}>{formatAmount(planificado, p.moneda)}</span></p>}
-      </div>
-
-      <div>
-        <button type="button" onClick={() => setVerDetalle((v) => !v)} className="flex items-center gap-1 text-xs font-semibold text-primary">
-          <ChevronDown size={14} className={`transition-transform ${verDetalle ? 'rotate-180' : ''}`} />
-          {verDetalle ? 'Ocultar' : 'Ver'} qué lo compone
-        </button>
-        <Collapse open={verDetalle}>
-          <div className="mt-3 space-y-4 text-xs">
-            {!detalle ? <p className="text-gray-400">Cargando…</p> : lineas.filter((l) => l.monto !== 0).map((l) => (
-              <section key={l.clave}>
-                <div className="flex justify-between gap-3 text-[13px] font-semibold text-gray-800">
-                  <span>{l.label}</span>
-                  <span className={`tabular-nums ${blur}`}>{formatAmount(l.monto, p.moneda)}</span>
-                </div>
-                <div className="mt-1.5 space-y-1 border-l-2 border-hairline pl-3">
-                  {l.clave === 'cuotas' && (detalle.cuotas.length === 0
-                    ? <p className="text-gray-400">Sin detalle de las cuotas.</p>
-                    : detalle.cuotas.map((c, i) => (
-                      <Renglon key={i} texto={`${c.descripcion}${c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}`} monto={formatAmount(c.monto, p.moneda)} blur={blur} />
-                    )))}
-                  {l.clave === 'consumos' && (detalle.consumos.length === 0
-                    ? <p className="text-gray-400">Sin consumos registrados ni planificados con la tarjeta.</p>
-                    : detalle.consumos.map((g) => (
-                      <div key={g.categoria} className="space-y-1 pb-1">
-                        <div className="flex justify-between gap-3 font-semibold text-gray-700">
-                          <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
-                          <span className={`tabular-nums ${blur}`}>{formatAmount(g.monto, p.moneda)}</span>
-                        </div>
-                        {g.items.map((it) => (
-                          <Renglon key={it.id}
-                            texto={`${it.fecha ? `${Number(it.fecha.slice(8, 10))}/${Number(it.fecha.slice(5, 7))} · ` : ''}${it.descripcion || '(sin descripción)'}`}
-                            nota={it.planificado && it.fecha ? 'planificado' : undefined}
-                            monto={formatAmount(it.monto, p.moneda)} blur={blur} />
-                        ))}
-                      </div>
-                    )))}
-                  {l.clave === 'pendiente' && (
-                    <p className="text-gray-500">
-                      {p.resumen
-                        ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
-                        : `Lo que no se abonó del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
-                    </p>
-                  )}
-                  {l.clave === 'intereses' && (
-                    <p className="text-gray-500">
-                      Interés de un mes sobre el pendiente{p.temEstimada ? ` (${tasa(p.temEstimada)} % mensual + IVA)` : ''}. Se confirma con el resumen.
-                    </p>
-                  )}
-                  {l.clave === 'ajuste' && (
-                    <p className="text-gray-500">Diferencia entre el saldo del resumen y lo registrado en la app.</p>
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
-        </Collapse>
       </div>
 
       <div className="space-y-2.5">

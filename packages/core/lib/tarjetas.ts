@@ -466,6 +466,44 @@ export interface GrupoConsumo {
   items: ItemConsumo[]
 }
 
+/** Lo que compone una categoría, agrupado por comercio */
+export interface ComercioAgrupado {
+  nombre: string
+  monto: number
+  /** Cantidad de compras */
+  cantidad: number
+  planificado: boolean
+}
+
+const ALIAS_COMERCIO: Record<string, string> = { ubr: 'uber', meli: 'mercadolibre' }
+
+/**
+ * Nombre de comercio para agrupar: sin el prefijo del procesador de pago
+ * ("Merpago*", "Dlo*", "Propina*"), la primera palabra y con alias
+ * ("Ubr pendingub" → Uber). "Rappi", "Dlo*rappi pro" y "Propina*rappi" → Rappi.
+ */
+export function claveComercio(descripcion: string): string {
+  const base = descripcion.toLowerCase().split('*').pop()!.trim()
+  const palabra = base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/)?.[0] ?? ''
+  return ALIAS_COMERCIO[palabra] ?? palabra
+}
+
+export function agruparPorComercio(items: ItemConsumo[]): ComercioAgrupado[] {
+  const grupos = new Map<string, ComercioAgrupado>()
+  for (const it of items) {
+    const clave = it.planificado ? (it.fecha ? '~plan' : '~resto') : claveComercio(it.descripcion) || '~sin'
+    const nombre = clave === '~plan' ? 'Planificado'
+      : clave === '~resto' ? it.descripcion
+      : clave === '~sin' ? '(sin descripción)'
+      : clave.charAt(0).toUpperCase() + clave.slice(1)
+    const g = grupos.get(clave) ?? { nombre, monto: 0, cantidad: 0, planificado: it.planificado }
+    g.monto = r2(g.monto + it.monto)
+    g.cantidad += 1
+    grupos.set(clave, g)
+  }
+  return [...grupos.values()].sort((a, b) => Number(a.planificado) - Number(b.planificado) || b.monto - a.monto)
+}
+
 type Real = DatosPagos['reales'][number] & { id?: string; comercio?: string; descripcion?: string }
 
 /**

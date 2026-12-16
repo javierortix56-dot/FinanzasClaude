@@ -24,7 +24,7 @@ import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { CategoryIcon } from '@finanzas/core/lib/categoryIcons'
 import { AbonoTarjeta, Asignacion, Currency, Transaction, TransactionType } from '@finanzas/core/types'
 import { SHARED_USERS, getParentGroup, toLocalDateString, monthLabel, shiftMonth, getCatFromSettings, fechaCorta } from '@finanzas/core/lib/constants'
-import { abonosDe, detallePago, guardarAbonos, mesPagoDeConsumo, nuevoIdAbono, presentarPago, tarjetaDe, tarjetaDeCategoriaPago, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
+import { abonosDe, agruparPorComercio, detallePago, guardarAbonos, mesPagoDeConsumo, nuevoIdAbono, presentarPago, tarjetaDe, tarjetaDeCategoriaPago, vencimientoDe, type DetallePago } from '@finanzas/core/lib/tarjetas'
 import { cn } from '@finanzas/core/lib/utils'
 
 interface Props {
@@ -588,7 +588,14 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
   const [abonos, setAbonos] = useState<AbonoForm[]>(() => abonosDe(pago).map((a) => ({ ...a, monto: String(a.monto) })))
   const [tocado, setTocado] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [verDetalle, setVerDetalle] = useState(false)
+  /** Renglones abiertos: 'consumos', 'cuotas'… y 'cat:<id>' para cada categoría */
+  const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set())
+  const verDetalle = abiertos.size > 0
+  const alternar = (k: string) => setAbiertos((xs) => {
+    const n = new Set(xs)
+    if (n.has(k)) n.delete(k); else n.add(k)
+    return n
+  })
   const [detalle, setDetalle] = useState<DetallePago | null>(null)
 
   useEffect(() => {
@@ -685,12 +692,81 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
       </div>
 
       <div className="rounded-xl bg-surface-2 p-4 space-y-2 text-sm">
-        {lineas.map((l) => (
-          <div key={l.label} className={cn('flex justify-between', l.monto === 0 && 'text-muted-2')}>
-            <span>{l.label}</span>
-            <MoneyText amount={l.monto} currency={p.moneda} />
-          </div>
-        ))}
+        {lineas.map((l) => {
+          const abierto = abiertos.has(l.clave)
+          return (
+            <div key={l.clave}>
+              <button type="button" onClick={() => l.monto !== 0 && alternar(l.clave)} aria-expanded={abierto}
+                className={cn('w-full flex items-center justify-between gap-3 text-left', l.monto === 0 && 'text-muted-2')}>
+                <span className="inline-flex items-center gap-1 min-w-0">
+                  <span>{l.label}</span>
+                  {l.monto !== 0 && <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-muted-2 transition-transform', abierto && 'rotate-180')} />}
+                </span>
+                <MoneyText amount={l.monto} currency={p.moneda} />
+              </button>
+              <Collapse open={abierto}>
+                <div className="mt-1.5 mb-1 space-y-1 border-l-2 border-hairline pl-3 text-xs">
+                  {!detalle ? <p className="text-muted">Cargando…</p> : (
+                    <>
+                      {l.clave === 'cuotas' && (detalle.cuotas.length === 0
+                        ? <p className="text-muted-2">Sin detalle de las cuotas.</p>
+                        : detalle.cuotas.map((c, i) => (
+                          <div key={i} className="flex justify-between gap-3">
+                            <span className="min-w-0 truncate text-muted">{c.descripcion}{c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}</span>
+                            <MoneyText amount={c.monto} currency={p.moneda} />
+                          </div>
+                        )))}
+                      {l.clave === 'consumos' && (detalle.consumos.length === 0
+                        ? <p className="text-muted-2">Sin consumos registrados ni planificados con la tarjeta.</p>
+                        : detalle.consumos.map((g) => {
+                          const k = `cat:${g.categoria}`
+                          const abre = abiertos.has(k)
+                          return (
+                            <div key={g.categoria}>
+                              <button type="button" onClick={() => alternar(k)} aria-expanded={abre}
+                                className="w-full flex items-center justify-between gap-3 text-left">
+                                <span className="inline-flex items-center gap-1 min-w-0">
+                                  <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
+                                  <ChevronDown className={cn('h-3 w-3 shrink-0 text-muted-2 transition-transform', abre && 'rotate-180')} />
+                                </span>
+                                <MoneyText amount={g.monto} currency={p.moneda} />
+                              </button>
+                              <Collapse open={abre}>
+                                <div className="mt-1 mb-1.5 space-y-0.5 pl-3">
+                                  {agruparPorComercio(g.items).map((c) => (
+                                    <div key={c.nombre} className="flex justify-between gap-3">
+                                      <span className="min-w-0 truncate text-muted">
+                                        {c.nombre}
+                                        {c.cantidad > 1 && <span className="text-muted-2"> · {c.cantidad} {c.planificado ? 'líneas' : 'compras'}</span>}
+                                      </span>
+                                      <MoneyText amount={c.monto} currency={p.moneda} />
+                                    </div>
+                                  ))}
+                                </div>
+                              </Collapse>
+                            </div>
+                          )
+                        }))}
+                      {l.clave === 'pendiente' && (
+                        <p className="text-muted">
+                          {p.resumen
+                            ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
+                            : `Lo que no cubren los abonos del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
+                        </p>
+                      )}
+                      {l.clave === 'intereses' && (
+                        <p className="text-muted">
+                          Interés de un mes sobre el pendiente{p.temEstimada ? ` (${p.temEstimada.toLocaleString('es-AR', { maximumFractionDigits: 2 })} % mensual + IVA)` : ''}. Se confirma con el resumen.
+                        </p>
+                      )}
+                      {l.clave === 'ajuste' && <p className="text-muted">Diferencia entre el saldo del resumen y lo registrado en la app.</p>}
+                    </>
+                  )}
+                </div>
+              </Collapse>
+            </div>
+          )
+        })}
         <div className="flex justify-between border-t border-hairline pt-2 font-semibold">
           <span>Total a pagar</span>
           <MoneyText amount={p.total} currency={p.moneda} />
@@ -703,69 +779,6 @@ function PagoTarjetaForm({ pago, onClose }: { pago: Transaction; onClose: () => 
         )}
         <div className={cn('text-[11px] font-semibold', confirmado ? 'text-income' : 'text-muted-2')}>{estado}</div>
         {planificado !== null && <div className="text-[11px] text-muted">Planificó pagar <MoneyText amount={planificado} currency={p.moneda} /></div>}
-      </div>
-
-      <div>
-        <button type="button" onClick={() => setVerDetalle((v) => !v)} className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
-          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', verDetalle && 'rotate-180')} />
-          {verDetalle ? 'Ocultar' : 'Ver'} qué lo compone
-        </button>
-        <Collapse open={verDetalle}>
-          <div className="mt-3 space-y-4 text-xs">
-            {!detalle ? <p className="text-muted">Cargando…</p> : lineas.filter((l) => l.monto !== 0).map((l) => (
-              <section key={l.clave}>
-                <div className="flex justify-between gap-3 text-[13px] font-semibold">
-                  <span>{l.label}</span>
-                  <MoneyText amount={l.monto} currency={p.moneda} />
-                </div>
-                <div className="mt-1.5 space-y-1 border-l-2 border-hairline pl-3">
-                  {l.clave === 'cuotas' && (detalle.cuotas.length === 0
-                    ? <p className="text-muted-2">Sin detalle de las cuotas.</p>
-                    : detalle.cuotas.map((c, i) => (
-                      <div key={i} className="flex justify-between gap-3">
-                        <span className="min-w-0 truncate text-muted">{c.descripcion}{c.numero ? ` · cuota ${c.numero}/${c.totalCuotas}` : ''}</span>
-                        <MoneyText amount={c.monto} currency={p.moneda} />
-                      </div>
-                    )))}
-                  {l.clave === 'consumos' && (detalle.consumos.length === 0
-                    ? <p className="text-muted-2">Sin consumos registrados ni planificados con la tarjeta.</p>
-                    : detalle.consumos.map((g) => (
-                      <div key={g.categoria} className="space-y-1 pb-1">
-                        <div className="flex justify-between gap-3 font-semibold">
-                          <span className="truncate">{getCatFromSettings(g.categoria, s)?.nombre ?? g.categoria}</span>
-                          <MoneyText amount={g.monto} currency={p.moneda} />
-                        </div>
-                        {g.items.map((it) => (
-                          <div key={it.id} className="flex justify-between gap-3">
-                            <span className="min-w-0 truncate text-muted">
-                              {it.fecha ? `${Number(it.fecha.slice(8, 10))}/${Number(it.fecha.slice(5, 7))} · ` : ''}{it.descripcion || '(sin descripción)'}
-                              {it.planificado && it.fecha && <span className="text-muted-2"> · planificado</span>}
-                            </span>
-                            <MoneyText amount={it.monto} currency={p.moneda} />
-                          </div>
-                        ))}
-                      </div>
-                    )))}
-                  {l.clave === 'pendiente' && (
-                    <p className="text-muted">
-                      {p.resumen
-                        ? `Lo que el resumen de ${monthLabel(p.resumen.periodo)} cobra además de cuotas y consumos: saldo sin pagar, intereses, comisiones e impuestos.`
-                        : `Lo que no se abonó del pago de ${monthLabel(shiftMonth(p.mes, -1))}: pasa a este pago.`}
-                    </p>
-                  )}
-                  {l.clave === 'intereses' && (
-                    <p className="text-muted">
-                      Interés de un mes sobre el pendiente{p.temEstimada ? ` (${p.temEstimada.toLocaleString('es-AR', { maximumFractionDigits: 2 })} % mensual + IVA)` : ''}. Se confirma con el resumen.
-                    </p>
-                  )}
-                  {l.clave === 'ajuste' && (
-                    <p className="text-muted">Diferencia entre el saldo del resumen y lo registrado en la app.</p>
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
-        </Collapse>
       </div>
 
       <div className="space-y-2">
