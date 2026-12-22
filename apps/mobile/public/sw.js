@@ -1,8 +1,12 @@
-const CACHE_NAME = 'finanzas-jm-v4'
+const CACHE_NAME = 'finanzas-jm-v5'
 
 // Assets to cache on install (app shell)
 const PRECACHE_URLS = [
-  '/',
+  '/dashboard',
+  '/plan',
+  '/analisis',
+  '/ajustes',
+  '/patrimonio',
   '/icon-192.png',
   '/icon-512.png',
 ]
@@ -38,16 +42,22 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
   if (url.origin !== self.location.origin) return
 
-  // Navigation requests: network-first, fall back to cached '/'
+  // Navigation requests: network-first, fall back to the cached page.
+  // '/' solo redirige: servirla en lugar de otra página hace que la app se
+  // recargue sin fin, por eso cada ruta se guarda y se devuelve la suya.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
+          if (response.ok && !response.redirected) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, clone))
+          }
           return response
         })
-        .catch(() => caches.match('/'))
+        .catch(async () =>
+          (await caches.match(url.pathname)) ?? Response.redirect('/dashboard')
+        )
     )
     return
   }

@@ -3,8 +3,10 @@ export type Fila = Record<string, unknown>
 
 export const db: Record<string, Fila[]> = {}
 export const escrituras: { metodo: string; tabla: string; cuerpo: unknown }[] = []
-/** Tablas cuya lectura falla, o que rechazan escrituras */
-export const falla = { leer: new Set<string>(), escribir: new Set<string>() }
+/** Tablas cuya lectura falla o que rechazan escrituras, y filas que no se dejan editar */
+export const falla = { leer: new Set<string>(), escribir: new Set<string>(), ids: new Set<string>() }
+/** Tablas consultadas, en orden */
+export const lecturas: string[] = []
 
 export function reiniciar(tablas: Record<string, Fila[]> = {}) {
   for (const k of Object.keys(db)) delete db[k]
@@ -12,6 +14,8 @@ export function reiniciar(tablas: Record<string, Fila[]> = {}) {
   escrituras.length = 0
   falla.leer.clear()
   falla.escribir.clear()
+  falla.ids.clear()
+  lecturas.length = 0
 }
 
 const valor = (f: Fila, col: string) => {
@@ -23,6 +27,8 @@ function cumple(f: Fila, col: string, cond: string): boolean {
   const v = valor(f, col)
   if (cond === 'is.null') return v === null
   if (cond === 'not.is.null') return v !== null
+  if (cond.startsWith('gte.')) return String(v) >= cond.slice(4)
+  if (cond.startsWith('lte.')) return String(v) <= cond.slice(4)
   if (cond.startsWith('eq.')) return String(v) === cond.slice(3)
   if (cond.startsWith('in.(')) return cond.slice(4, -1).split(',').map((x) => x.replace(/"/g, '')).includes(String(v))
   throw new Error(`filtro no simulado: ${col}=${cond}`)
@@ -41,12 +47,17 @@ globalThis.fetch = (async (entrada: string | URL | Request, init: RequestInit = 
   const filas = (db[tabla] ??= [])
   const elegidas = () => filas.filter((f) => filtros.every(([k, v]) => cumple(f, k, v)))
 
+  const unica = String(new Headers(init.headers).get('accept')).includes('vnd.pgrst.object')
+  const devolver = (fs: Fila[], status: number) => json(unica ? fs[0] : fs, status)
+
   if (metodo === 'GET') {
+    lecturas.push(tabla)
     if (falla.leer.has(tabla)) return json({ message: 'sin conexión' }, 400)
     const todas = elegidas()
     const desde = Number(url.searchParams.get('offset') ?? 0)
     const n = Math.min(Number(url.searchParams.get('limit') ?? MAX_FILAS), MAX_FILAS)
     const pagina = todas.slice(desde, desde + n)
+    if (unica) return devolver(pagina, 200)
     return json(pagina, 200, { 'content-range': `${desde}-${desde + pagina.length - 1}/${todas.length}` })
   }
 
@@ -54,14 +65,19 @@ globalThis.fetch = (async (entrada: string | URL | Request, init: RequestInit = 
   if (falla.escribir.has(tabla)) return json({ message: 'rechazado' }, 400)
   escrituras.push({ metodo, tabla, cuerpo })
   if (metodo === 'PATCH') {
-    for (const f of elegidas()) Object.assign(f, cuerpo)
-    return json(null, 204)
+    const fs = elegidas()
+    if (fs.some((f) => falla.ids.has(String(f.id)))) return json({ message: 'rechazado' }, 400)
+    for (const f of fs) Object.assign(f, cuerpo)
+    return devolver(fs, 200)
   }
+  const escritas: Fila[] = []
   const conflicto = url.searchParams.get('on_conflict')?.split(',')
   for (const nueva of (Array.isArray(cuerpo) ? cuerpo : [cuerpo]) as Fila[]) {
     const igual = conflicto && filas.find((f) => conflicto.every((c) => f[c] === nueva[c]))
-    if (igual) Object.assign(igual, nueva)
-    else filas.push(tabla === 'comercio_reglas' ? nueva : { id: crypto.randomUUID(), ...nueva })
+    const fila = igual ? Object.assign(igual, nueva)
+      : { ...(tabla === 'comercio_reglas' ? {} : { id: crypto.randomUUID() }), ...nueva }
+    if (!igual) filas.push(fila)
+    escritas.push(fila)
   }
-  return json(null, 201)
+  return devolver(escritas, 201)
 }) as typeof fetch

@@ -1,6 +1,6 @@
 // Estado de la vista "Resúmenes" (compartido por mobile y desktop; cada app
 // pone su propia UI encima).
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useUIStore } from '../store/useUIStore'
 import { subscribeToCuotas } from './cuotas'
 import { analizarPeriodo } from './resumenAnalisis'
@@ -117,6 +117,7 @@ export function useResumenes(s: Settings, base: Currency, creadoPor: string) {
   const storeTxs = useTransactionStore((st) => st.transactions)
   const [movs, setMovs] = useState<Transaction[] | null>(null)
   const [versionMovs, setVersionMovs] = useState(0)
+  const yaPedidos = useRef<string | null>(null)
   useEffect(() => {
     if (!mesDesde) { setMovs(null); return }
     let cancel = false
@@ -124,8 +125,12 @@ export function useResumenes(s: Settings, base: Currency, creadoPor: string) {
     const hoy = new Date()
     const hasta = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`
     for (let m = mesDesde; m <= hasta && meses.length < 6; m = shiftMonth(m, 1)) meses.push(m)
-    fetchMovimientosDe(meses).then((t) => { if (!cancel) setMovs(t) }).catch(() => { if (!cancel) setMovs([]) })
-    return () => { cancel = true }
+    // Son hasta seis meses: ante varios cambios seguidos se piden una sola vez
+    const t = setTimeout(() => {
+      yaPedidos.current = mesDesde
+      fetchMovimientosDe(meses).then((t) => { if (!cancel) setMovs(t) }).catch(() => { if (!cancel) setMovs([]) })
+    }, yaPedidos.current === mesDesde ? 800 : 0)
+    return () => { cancel = true; clearTimeout(t) }
   }, [mesDesde, storeTxs, versionMovs])
   const registrados = useMemo<GastoRegistrado[] | null>(
     () => (consumos && movs ? gastosRegistrados(consumos, movs, s) : null),

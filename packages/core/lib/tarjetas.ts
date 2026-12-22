@@ -831,9 +831,53 @@ let enCurso: Promise<void> | null = null
 let pendiente = false
 let pausado = false
 
+// Lo último que se vio de cada dato que influye en los pagos: si no cambió, no
+// hace falta volver a consultar todo.
+const firmasMes = new Map<string, string>()
+let firmaAjustes = ''
+/** Último mes con sus pagos ya calculados (cada sincronización llega hasta el mes visto) */
+let mesCubierto = ''
+
+/** La próxima novedad vuelve a sincronizar (p. ej. porque la última falló) */
+function olvidarFirmas() {
+  firmasMes.clear()
+  firmaAjustes = ''
+  mesCubierto = ''
+}
+
+/** Movimientos que influyen en los pagos: consumos con tarjeta, los pagos y las líneas con su categoría */
+function influyenEnPagos(txs: Transaction[]): Transaction[] {
+  const s = useSettingsStore.getState().settings
+  const cats = new Set((s?.tarjetas ?? []).map((t) => categoriaPagoDe(t, s!)))
+  return txs.filter((t) => t.tarjetaId || t.pagoTarjeta || cats.has(t.categoria))
+}
+
+/** Sincroniza si alguno de estos movimientos influye en los pagos */
+export function programarSyncSiToca(txs: Transaction[]) {
+  if (influyenEnPagos(txs).length > 0) programarSyncPagos()
+}
+
+/** Llegaron los movimientos de un mes: sincroniza solo si cambió algo de tarjetas */
+export function movimientosActualizados(mes: string, txs: Transaction[]) {
+  const firma = JSON.stringify(influyenEnPagos(txs)
+    .map((t) => [t.id, dayOf(t), t.tipo, t.monto, t.moneda, t.categoria, t.ejecutado, t.tarjetaId, t.asignaciones, t.pagoTarjeta])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
+  const previa = firmasMes.get(mes)
+  firmasMes.set(mes, firma)
+  if (mes > mesCubierto || (previa !== undefined && previa !== firma)) programarSyncPagos()
+}
+
+/** Llegaron los ajustes: sincroniza solo si cambió algo que usan los pagos (no, p. ej., la cotización) */
+export function ajustesActualizados(s: Settings) {
+  const firma = JSON.stringify([s.tarjetas, s.categoriasGasto, s.mesesCerrados])
+  if (firma === firmaAjustes) return
+  firmaAjustes = firma
+  programarSyncPagos()
+}
+
 /**
- * Programa una sincronización (con espera, para agrupar cambios seguidos).
- * La llaman los providers ante cualquier cambio de movimientos o settings.
+ * Programa una sincronización (con espera, para agrupar cambios seguidos). Los
+ * providers no la llaman directo: usan movimientosActualizados y ajustesActualizados.
  */
 export function programarSyncPagos(delayMs = 1200) {
   if (timer) clearTimeout(timer)
@@ -841,11 +885,16 @@ export function programarSyncPagos(delayMs = 1200) {
     timer = null
     if (enCurso || pausado) { pendiente = true; return }
     // Con ajustes de fábrica o del caché los pagos saldrían mal; al cargarse se vuelve a llamar
-    if (!ajustesCargados()) return
+    if (!ajustesCargados()) { olvidarFirmas(); return }
     const s = useSettingsStore.getState().settings
     if (!s) return
-    enCurso = syncPagosTarjeta(s, useTransactionStore.getState().currentMonth)
-      .catch((err) => console.warn('[tarjetas] no se pudieron sincronizar los pagos:', err))
+    const mesVisto = useTransactionStore.getState().currentMonth
+    enCurso = syncPagosTarjeta(s, mesVisto)
+      .then(() => { mesCubierto = maxMes(mesCubierto, mesVisto, getCurrentMonth()) })
+      .catch((err) => {
+        console.warn('[tarjetas] no se pudieron sincronizar los pagos:', err)
+        olvidarFirmas()
+      })
       .finally(() => {
         enCurso = null
         if (pendiente && !pausado) { pendiente = false; programarSyncPagos(0) }

@@ -77,7 +77,10 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       haptic('success')
       alternarEjecutado(tx, settings ?? DEFAULT_SETTINGS)
     } else if (info.offset.x < -SWIPE_THRESHOLD) {
-      deleteTransactionsWithUndo([tx]).catch((err) => console.error('[swipe] delete error:', err))
+      deleteTransactionsWithUndo([tx]).catch((err) => {
+        console.error('[swipe] delete error:', err)
+        useUIStore.getState().showToast('No se pudo eliminar', 'error')
+      })
     }
   }
 

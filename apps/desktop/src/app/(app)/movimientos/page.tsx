@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { txLabel } from '@/lib/txLabel'
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -9,7 +10,6 @@ import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { Select } from '@/components/ui/input'
 import { MoneyText } from '@/components/MoneyText'
-import { TransactionModal } from '@/components/modals/TransactionModal'
 import { MarcarPagadoModal } from '@/components/modals/MarcarPagadoModal'
 import { desmarcarPagado, esCupo } from '@finanzas/core/lib/modoGasto'
 import { LedgerStats, LedgerTabs } from '@/components/ledger/LedgerHeader'
@@ -25,6 +25,8 @@ import { txToBase } from '@finanzas/core/lib/currency'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { cn } from '@finanzas/core/lib/utils'
 import { Currency, Settings, Transaction, TransactionType } from '@finanzas/core/types'
+
+const TransactionModal = dynamic(() => import('@/components/modals/TransactionModal').then((m) => m.TransactionModal), { ssr: false })
 
 const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 

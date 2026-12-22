@@ -2,6 +2,7 @@ import { supabase, SHARED_UUID } from './supabase'
 import { useTransactionStore } from '../store/useTransactionStore'
 import { Asignacion, Transaction } from '../types'
 import { reasignarAbonos } from './abonos'
+import { shiftMonth } from './constants'
 
 /**
  * Lee las asignaciones de un egreso desde children.
@@ -94,6 +95,19 @@ export function txToRow(tx: Omit<Transaction, 'id'>) {
       noPlanificado: tx.noPlanificado ?? false,
     },
   }
+}
+
+/**
+ * Recalcula los pagos de tarjeta si alguno de estos movimientos influye en
+ * ellos, esté o no abierto su mes en pantalla.
+ */
+function avisarPagos(...txs: (Transaction | undefined)[]) {
+  import('./tarjetas').then((m) => m.programarSyncSiToca(txs.filter((t) => t !== undefined)))
+    .catch(() => { /* no bloqueante */ })
+}
+
+function recalcularPagos() {
+  import('./tarjetas').then((m) => m.programarSyncPagos()).catch(() => { /* no bloqueante */ })
 }
 
 // ── Suscripción por mes ──────────────────────────────────────────────────────
@@ -265,6 +279,7 @@ export async function addTransaction(data: Omit<Transaction, 'id'>): Promise<str
     if (error) throw error
     pendientes.delete(id)
     aplicarConfirmado(id, rowToTx(row))
+    avisarPagos(tx)
     return id
   } catch (e) {
     pendientes.delete(id)
@@ -345,6 +360,7 @@ export async function updateTransaction(id: string, data: Partial<Omit<Transacti
     const confirmado = rowToTx(row)
     useTransactionStore.getState().upsertTransaction(confirmado)
     aplicarConfirmado(id, confirmado)
+    avisarPagos(previo, confirmado)
   } catch (e) {
     pendientes.delete(id)
     if (previo) useTransactionStore.getState().upsertTransaction(previo)
@@ -372,24 +388,21 @@ export async function deleteTransaction(id: string) {
     throw error
   }
   aplicarConfirmado(id, null)
+  avisarPagos(previo)
 }
 
-/** Deshace un soft delete (botón "Deshacer"): vuelve a mostrar el movimiento. */
-export async function restoreTransaction(tx: Transaction) {
-  useTransactionStore.getState().upsertTransaction(tx)
-  const { error } = await supabase.from('movimientos').update({ deleted_at: null }).eq('id', tx.id!)
-  if (error) throw error
-  aplicarConfirmado(tx.id!, tx)
-}
-
-/** Igual que restoreTransaction, para varios movimientos a la vez. */
+/** Deshace un soft delete (botón "Deshacer"): vuelve a mostrar los movimientos. */
 export async function restoreTransactions(txs: Transaction[]) {
   if (txs.length === 0) return
   const store = useTransactionStore.getState()
   txs.forEach((t) => store.upsertTransaction(t))
   const { error } = await supabase.from('movimientos').update({ deleted_at: null }).in('id', txs.map((t) => t.id!))
-  if (error) throw error
+  if (error) {
+    txs.forEach((t) => store.removeTransaction(t.id!))
+    throw error
+  }
   txs.forEach((t) => aplicarConfirmado(t.id!, t))
+  avisarPagos(...txs)
 }
 
 export async function markEjecutado(id: string, ejecutado: boolean) {
@@ -408,30 +421,31 @@ export async function markEjecutado(id: string, ejecutado: boolean) {
   if (previo) aplicarConfirmado(id, { ...previo, ejecutado })
 }
 
-export async function deleteMonthTransactions(month: string): Promise<number> {
-  const [year, mon] = month.split('-').map(Number)
-  const start = `${year}-${String(mon).padStart(2, '0')}-01`
-  const lastDay = new Date(year, mon, 0).getDate()
-  const end = `${year}-${String(mon).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
-
+/** Filas activas de un mes */
+async function filasDelMes(month: string) {
+  const { start, end } = rangoMes(month)
   const { data, error } = await supabase
     .from('movimientos')
-    .select('id')
+    .select('*')
     .is('deleted_at', null)
     .gte('date', start)
     .lte('date', end)
-
   if (error) throw error
-  if (!data || data.length === 0) return 0
+  return data ?? []
+}
 
-  const { error: delErr } = await supabase
+export async function deleteMonthTransactions(month: string): Promise<number> {
+  const filas = await filasDelMes(month)
+  if (filas.length === 0) return 0
+
+  const { error } = await supabase
     .from('movimientos')
     .update({ deleted_at: new Date().toISOString() })
-    .in('id', data.map((r) => r.id))
-
-  if (delErr) throw delErr
+    .in('id', filas.map((r) => r.id))
+  if (error) throw error
   useTransactionStore.getState().setMonthTransactions(month, [])
-  return data.length
+  recalcularPagos()
+  return filas.length
 }
 
 /**
@@ -439,11 +453,7 @@ export async function deleteMonthTransactions(month: string): Promise<number> {
  * Útil para advertir al usuario antes de clonar o crear recurrentes y evitar duplicados.
  */
 export async function countMonthTransactions(month: string): Promise<number> {
-  const [year, mon] = month.split('-').map(Number)
-  const start = `${year}-${String(mon).padStart(2, '0')}-01`
-  const lastDay = new Date(year, mon, 0).getDate()
-  const end = `${year}-${String(mon).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
-
+  const { start, end } = rangoMes(month)
   const { count, error } = await supabase
     .from('movimientos')
     .select('id', { count: 'exact', head: true })
@@ -455,103 +465,79 @@ export async function countMonthTransactions(month: string): Promise<number> {
   return count ?? 0
 }
 
-export async function cloneMonthTransactions(fromMonth: string, toMonth: string): Promise<number> {
-  const [fy, fm] = fromMonth.split('-').map(Number)
-  const [ty, tm] = toMonth.split('-').map(Number)
-  const startF = `${fy}-${String(fm).padStart(2, '0')}-01`
-  const lastDayF = new Date(fy, fm, 0).getDate()
-  const endF = `${fy}-${String(fm).padStart(2, '0')}-${String(lastDayF).padStart(2, '0')}`
+/** El mismo día en otro mes (o el último, si ese mes es más corto) */
+function mismoDiaEn(date: string, month: string): string {
+  const [y, m] = month.split('-').map(Number)
+  const day = Math.min(Number(date.slice(8, 10)), new Date(y, m, 0).getDate())
+  return `${month}-${String(day).padStart(2, '0')}`
+}
 
-  const { data, error } = await supabase
-    .from('movimientos')
-    .select('*')
-    .is('deleted_at', null)
-    .gte('date', startF)
-    .lte('date', endF)
+/**
+ * Copia pendiente de un movimiento en otro mes. No lleva las asignaciones: los
+ * ingresos a los que apuntan son del mes original.
+ */
+function copiaEn(tx: Transaction, date: string, month: string) {
+  return {
+    ...txToRow({ ...tx, montoPlanificado: null, noPlanificado: false, ejecutado: false, asignaciones: [] }),
+    date: mismoDiaEn(date, month),
+  }
+}
 
+/**
+ * Copia al mes `toMonth` lo planificado en `fromMonth`. Los pagos de tarjeta no
+ * se copian (se generan solos) ni los gastos no planificados (no son parte del
+ * plan). Si algo se pagó con otro monto, se copia el planificado.
+ */
+async function copiarPlan(fromMonth: string, toMonth: string, soloRecurrentes: boolean): Promise<number> {
+  const inserts = (await filasDelMes(fromMonth))
+    .filter((r) => !r.children?.pagoTarjeta && !r.children?.noPlanificado)
+    .filter((r) => !soloRecurrentes || r.children?.recurrente === true)
+    .map((r) => {
+      const t = rowToTx(r)
+      return copiaEn({ ...t, monto: t.montoPlanificado ?? t.monto }, r.date, toMonth)
+    })
+  if (inserts.length === 0) return 0
+  const { error } = await supabase.from('movimientos').insert(inserts)
   if (error) throw error
-  // Los pagos de tarjeta no se clonan (se generan solos) ni los gastos no
-  // planificados (no son parte del plan)
-  const rows = (data ?? []).filter((r) => !r.children?.pagoTarjeta && !r.children?.noPlanificado)
-  if (rows.length === 0) return 0
-
-  const inserts = rows.map((row) => {
-    const origDate = new Date(row.date + 'T12:00:00')
-    const day = Math.min(origDate.getDate(), new Date(ty, tm, 0).getDate())
-    const newDate = `${ty}-${String(tm).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-    // Se copia lo planificado (si se pagó con otro monto, el original)
-    const t = rowToTx(row)
-    return { ...txToRow({ ...t, monto: t.montoPlanificado ?? t.monto, montoPlanificado: null, ejecutado: false, asignaciones: [] }), date: newDate }
-  })
-
-  const { error: insErr } = await supabase.from('movimientos').insert(inserts)
-  if (insErr) throw insErr
+  recalcularPagos()
   return inserts.length
 }
 
-export async function createRecurringTransactions(toMonth: string): Promise<number> {
-  const [ty, tm] = toMonth.split('-').map(Number)
-  const prevDate = new Date(ty, tm - 2, 1)
-  const fy = prevDate.getFullYear()
-  const fm = prevDate.getMonth() + 1
-  const startF = `${fy}-${String(fm).padStart(2, '0')}-01`
-  const lastDayF = new Date(fy, fm, 0).getDate()
-  const endF = `${fy}-${String(fm).padStart(2, '0')}-${String(lastDayF).padStart(2, '0')}`
+export function cloneMonthTransactions(fromMonth: string, toMonth: string): Promise<number> {
+  return copiarPlan(fromMonth, toMonth, false)
+}
 
-  const { data, error } = await supabase
-    .from('movimientos')
-    .select('*')
-    .is('deleted_at', null)
-    .gte('date', startF)
-    .lte('date', endF)
-
-  if (error) throw error
-  const recurring = (data ?? []).filter((r) => r.children?.recurrente === true && !r.children?.pagoTarjeta && !r.children?.noPlanificado)
-  if (recurring.length === 0) return 0
-
-  const inserts = recurring.map((row) => {
-    const origDate = new Date(row.date + 'T12:00:00')
-    const day = Math.min(origDate.getDate(), new Date(ty, tm, 0).getDate())
-    const newDate = `${ty}-${String(tm).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-    const t = rowToTx(row)
-    return { ...txToRow({ ...t, monto: t.montoPlanificado ?? t.monto, montoPlanificado: null, ejecutado: false, asignaciones: [] }), date: newDate }
-  })
-
-  const { error: insErr } = await supabase.from('movimientos').insert(inserts)
-  if (insErr) throw insErr
-  return inserts.length
+export function createRecurringTransactions(toMonth: string): Promise<number> {
+  return copiarPlan(shiftMonth(toMonth, -1), toMonth, true)
 }
 
 export async function cloneTransactionToMonth(txId: string, toMonth: string): Promise<string> {
   const { data: row, error } = await supabase.from('movimientos').select('*').eq('id', txId).single()
   if (error) throw error
   if (row.children?.pagoTarjeta) throw new Error('El pago de una tarjeta es automático y no se puede copiar')
-  const [ty, tm] = toMonth.split('-').map(Number)
-  const origDate = new Date((row.date as string) + 'T12:00:00')
-  const day = Math.min(origDate.getDate(), new Date(ty, tm, 0).getDate())
-  const newDate = `${ty}-${String(tm).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-  const insert = { ...txToRow({ ...rowToTx(row), ejecutado: false }), date: newDate }
-  const { data: inserted, error: insErr } = await supabase.from('movimientos').insert(insert).select('id').single()
+  const { data: nueva, error: insErr } = await supabase
+    .from('movimientos').insert(copiaEn(rowToTx(row), row.date, toMonth)).select('*').single()
   if (insErr) throw insErr
-  const newId = inserted.id as string
-  useTransactionStore.getState().upsertTransaction(
-    rowToTx({ ...insert, id: newId, date: newDate })
-  )
-  return newId
+  const tx = rowToTx(nueva)
+  useTransactionStore.getState().upsertTransaction(tx)
+  avisarPagos(tx)
+  return tx.id!
 }
 
 export async function moveTransactionToMonth(txId: string, toMonth: string): Promise<void> {
-  const { data: row, error } = await supabase.from('movimientos').select('date, children').eq('id', txId).single()
+  const { data: row, error } = await supabase.from('movimientos').select('*').eq('id', txId).single()
   if (error) throw error
   if (row.children?.pagoTarjeta) throw new Error('El pago de una tarjeta es automático y no se puede mover')
-  const [ty, tm] = toMonth.split('-').map(Number)
-  const origDate = new Date((row.date as string) + 'T12:00:00')
-  const day = Math.min(origDate.getDate(), new Date(ty, tm, 0).getDate())
-  const newDate = `${ty}-${String(tm).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-  const { error: updErr } = await supabase.from('movimientos').update({ date: newDate }).eq('id', txId)
+  const date = mismoDiaEn(row.date, toMonth)
+  if (date === row.date) return
+  // En otro mes, los ingresos asignados ya no corresponden
+  const children = { ...(row.children ?? {}), asignaciones: [], asignadoA: null }
+  const { data: movida, error: updErr } = await supabase
+    .from('movimientos').update({ date, children }).eq('id', txId).select('*').single()
   if (updErr) throw updErr
-  // Optimista: re-ubicar el movimiento en su nuevo mes (desaparece del actual)
-  useTransactionStore.getState().patchTransaction(txId, {
-    fecha: { toDate: () => new Date(newDate + 'T12:00:00') },
-  })
+  const tx = rowToTx(movida)
+  // Re-ubicar el movimiento en su nuevo mes (desaparece del actual)
+  useTransactionStore.getState().upsertTransaction(tx)
+  aplicarConfirmado(txId, tx)
+  avisarPagos(tx)
 }

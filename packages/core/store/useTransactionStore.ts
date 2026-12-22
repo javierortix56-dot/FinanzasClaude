@@ -36,8 +36,21 @@ function loadCache(): Record<string, Transaction[]> {
   }
 }
 
+let porGuardar: Record<string, Transaction[]> | null = null
+let timerCache: ReturnType<typeof setTimeout> | null = null
+
+/** Guarda el caché en un momento: varias novedades seguidas se escriben una sola vez */
 function persistCache(cache: Record<string, Transaction[]>) {
   if (typeof window === 'undefined') return
+  porGuardar = cache
+  timerCache ??= setTimeout(guardarCache, 800)
+}
+
+function guardarCache() {
+  if (timerCache) { clearTimeout(timerCache); timerCache = null }
+  const cache = porGuardar
+  if (!cache) return
+  porGuardar = null
   try {
     const months = Object.keys(cache).sort().slice(-MAX_CACHED_MONTHS)
     const out: Record<string, SerializedTx[]> = {}
@@ -48,9 +61,17 @@ function persistCache(cache: Record<string, Transaction[]>) {
   }
 }
 
+// Si la app se cierra o pasa a segundo plano, no se pierde lo que falta guardar
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', guardarCache)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) guardarCache() })
+}
+
 /** Borra los datos persistidos (se llama al cerrar sesión). */
 export function clearTransactionCache() {
   if (typeof window === 'undefined') return
+  if (timerCache) { clearTimeout(timerCache); timerCache = null }
+  porGuardar = null
   try { window.localStorage.removeItem(CACHE_KEY) } catch { /* noop */ }
 }
 

@@ -73,7 +73,7 @@ Ambas comparten **`packages/core`** (`@finanzas/core`): tipos, capa de acceso a 
 ## Stack tecnológico
 
 ### Frontend (ambas apps)
-- **Next.js 16.2.1** — App Router, React Server Components + Client Components, Turbopack
+- **Next.js 16.5.3** — App Router, React Server Components + Client Components, Turbopack
 - **React 19.2.4**
 - **TypeScript 5** — modo estricto (`strict: true`)
 - **Tailwind CSS 4** — utility-first (vía `@tailwindcss/postcss`)
@@ -568,10 +568,10 @@ Incluye atajos como ocultar/mostrar montos y navegación de mes. Los gráficos (
 La app **mobile** está configurada como Progressive Web App:
 
 - **Manifiesto** (`apps/mobile/src/app/manifest.ts`): nombre "Finanzas J&M", `display: standalone`, orientación `portrait`, `theme_color: #10b981`, iconos 192/512 + maskable.
-- **Service worker** (`apps/mobile/public/sw.js`, cache `finanzas-jm-v3`):
-  - *install*: pre-cachea el app-shell (`/`, iconos).
+- **Service worker** (`apps/mobile/public/sw.js`, cache `finanzas-jm-v5`):
+  - *install*: pre-cachea las pantallas y los iconos.
   - *activate*: limpia caches viejas.
-  - *fetch*: **network-first** para navegación (fallback al `/` cacheado) y **cache-first** para assets estáticos (`_next/static`, imágenes, fuentes, css/js). Sólo intercepta GET del mismo origen.
+  - *fetch*: **network-first** para navegación (sin conexión, la última versión guardada de esa pantalla) y **cache-first** para assets estáticos (`_next/static`, imágenes, fuentes, css/js). Sólo intercepta GET del mismo origen.
 - **Registro** vía `ServiceWorkerRegistrar`.
 
 Instalar: en Android, Chrome → menú → "Agregar a pantalla de inicio". En iOS, Safari → compartir → "Agregar a inicio".
@@ -604,7 +604,7 @@ Cada tabla lleva sus filas tal como están en la base (los movimientos borrados 
 npm test
 ```
 
-Cubren la carga y el guardado de ajustes, la sincronización de pagos de tarjeta y el respaldo, con la base simulada en memoria (`packages/core/tests`).
+Cubren la carga y el guardado de ajustes, la sincronización de pagos de tarjeta, el respaldo, la copia de movimientos y los avisos de guardado, con la base simulada en memoria (`packages/core/tests`).
 
 ---
 

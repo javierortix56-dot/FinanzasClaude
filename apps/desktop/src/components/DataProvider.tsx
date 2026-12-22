@@ -10,7 +10,7 @@ import { initAuth } from '@finanzas/core/lib/auth'
 import { subscribeToTransactions } from '@finanzas/core/lib/transactions'
 import { subscribeToSettings } from '@finanzas/core/lib/settings'
 import { syncCotizaciones } from '@finanzas/core/lib/cotizaciones'
-import { programarSyncPagos } from '@finanzas/core/lib/tarjetas'
+import { ajustesActualizados, movimientosActualizados } from '@finanzas/core/lib/tarjetas'
 import { subscribeToAssets } from '@finanzas/core/lib/assets'
 import { subscribeToBudgets } from '@finanzas/core/lib/budgets'
 import { Settings } from '@finanzas/core/types'
@@ -37,7 +37,7 @@ export default function DataProvider({ children }: { children: React.ReactNode }
     const apply = (s: Settings) => {
       setSettings(s)
       setMonedaBase(s.monedaBase ?? 'ARS')
-      programarSyncPagos()
+      ajustesActualizados(s)
     }
 
     // Al cargar: cotización del día + historial mensual (MEP/TRM); el realtime trae el resultado
@@ -55,8 +55,7 @@ export default function DataProvider({ children }: { children: React.ReactNode }
     txUnsub.current?.()
     txUnsub.current = subscribeToTransactions(currentMonth, (txs) => {
       setMonthTransactions(currentMonth, txs)
-      // Cualquier cambio puede mover el pago de una tarjeta (consumos, abonos)
-      programarSyncPagos()
+      movimientosActualizados(currentMonth, txs)
     })
     budgetsUnsub.current?.()
     budgetsUnsub.current = subscribeToBudgets(currentMonth, setBudgets)
