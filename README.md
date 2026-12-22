@@ -411,7 +411,7 @@ Toda la comunicación con Supabase está aislada en `packages/core/lib/`. Cada d
 | `settings.ts` | `getOrInitSettings`, `subscribeToSettings`, `updateSettings`, `DEFAULT_SETTINGS` (+ migración de formato viejo) |
 | `budgets.ts` | `subscribeToBudgets(mes)`, `upsertBudget`, `deleteBudget` |
 | `analytics.ts` | `fetchMonthTransactions(month)`, `fetchLastNMonths(n, upToMonth)` |
-| `backup.ts` | `exportBackup`, `downloadBackup`, `importBackup`, `parseBackupFile` |
+| `backup.ts` | `exportBackup`, `downloadBackup`, `leerBackup`, `importBackup` |
 | `currency.ts` | `toUSD`, `toBase` |
 
 Las consultas filtran siempre por rango de fechas del mes y por `deleted_at IS NULL`, de modo que los movimientos borrados nunca aparecen pero quedan recuperables.
@@ -586,19 +586,25 @@ Desde **Ajustes → Importar / Exportar** (app móvil):
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "exportedAt": "ISO datetime",
-  "userId": "shared",
-  "transactions": [ /* ... */ ],
-  "assets": [ /* incluye snapshots */ ],
-  "budgets": [ /* ... */ ],
-  "settings": { "tipoCambio": {…}, "historialTipoCambio": […],
-                "categoriasGasto": […], "categoriasIngreso": […],
-                "account_cats": {…}, "mesesCerrados": […] }
+  "tablas": { "configuracion": [ ], "comercio_reglas": [ ], "cuentas": [ ],
+              "presupuestos": [ ], "compras_cuotas": [ ], "consumos": [ ],
+              "resumenes": [ ], "resumen_items": [ ], "movimientos": [ ] }
 }
 ```
 
-**Importar** lee el JSON y **agrega** los movimientos y cuentas a la base (convierte las fechas ISO a `date`). El archivo se valida antes de procesarse (debe tener `version` y un array `transactions`).
+Cada tabla lleva sus filas tal como están en la base (los movimientos borrados no se incluyen). Se lee por páginas y se verifica la cantidad; si falla una tabla no se genera el archivo.
+
+**Importar** valida el archivo, muestra qué contiene y pide confirmación. Cada fila se restaura con su identificador: si existe se reemplaza, si se borró reaparece, y lo creado después del respaldo no se toca. Repetir la importación no duplica. Si ya hay un resumen más nuevo del mismo emisor y mes, se conserva ese. Los archivos de versión 1 y 2 también se aceptan, pero solo restauran movimientos, cuentas y presupuestos.
+
+## Pruebas
+
+```bash
+npm test
+```
+
+Cubren la carga y el guardado de ajustes, la sincronización de pagos de tarjeta y el respaldo, con la base simulada en memoria (`packages/core/tests`).
 
 ---
 

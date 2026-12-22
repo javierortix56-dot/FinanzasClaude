@@ -19,7 +19,7 @@ import { supabase } from './supabase'
 import { agruparAbonos, fusionarAbonos } from './abonos'
 import { rowToTx, txToRow } from './transactions'
 import { fetchCuotas, cuotaEnMes, updateCompraCuotas } from './cuotas'
-import { updateSettings } from './settings'
+import { ajustesCargados, getOrInitSettings, updateSettings } from './settings'
 import { toBase, txMonth } from './currency'
 import { shiftMonth, getCurrentMonth, getParentGroup } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
@@ -763,7 +763,7 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
  *   - La confirmación por resumen y la unión de líneas manuales aplican del mes
  *     en curso en adelante; los meses pasados y los cerrados no se reescriben.
  */
-export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<void> {
+export async function syncPagosTarjeta(s: Settings, mesVisto?: string, confirmado = false): Promise<void> {
   const tarjetas = s.tarjetas ?? []
   const categoriasPago = tarjetas.map((t) => categoriaPagoDe(t, s)).filter((c): c is string => !!c)
 
@@ -784,15 +784,27 @@ export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<
   ])
   if (consRes.error) throw consRes.error
   if (pagosRes.error) throw pagosRes.error
-  // Si fallan las fuentes nuevas (tabla sin migrar, etc.) se sigue como antes
-  const reales = (realRes.error ? [] : realRes.data ?? []) as { fecha: string; monto: number; moneda: Currency; categoria: string; tarjeta_id: string }[]
-  const resumenes = (resRes.error ? [] : resRes.data ?? []) as { id: string; emisor: string; periodo: string; detalle: ResumenDetalle | null }[]
+  // Con datos a medias se reescribirían los pagos con montos equivocados: se
+  // deja todo como está y se recalcula en la próxima sincronización.
+  if (realRes.error) throw realRes.error
+  if (resRes.error) throw resRes.error
+  if (manualRes.error) throw manualRes.error
+  const reales = (realRes.data ?? []) as { fecha: string; monto: number; moneda: Currency; categoria: string; tarjeta_id: string }[]
+  const resumenes = (resRes.data ?? []) as { id: string; emisor: string; periodo: string; detalle: ResumenDetalle | null }[]
 
   const consumos = (consRes.data ?? []).map(rowToTx).filter(esConsumoTarjeta)
   const pagos = (pagosRes.data ?? []).map(rowToTx).filter(esPagoTarjeta)
-  const manuales = (manualRes.error ? [] : manualRes.data ?? []).map(rowToTx)
+  const manuales = (manualRes.data ?? []).map(rowToTx)
     .filter((m) => m.tipo === 'egreso' && !m.pagoTarjeta && !m.tarjetaId)
   if (tarjetas.length === 0 && pagos.length === 0) return
+
+  // Pagos pendientes de una tarjeta que no figura en estos ajustes: antes de
+  // borrarlos se confirma con el servidor que la tarjeta se eliminó (los ajustes
+  // de este dispositivo pueden estar atrasados). Si no se puede leer, no se borra.
+  const conocidas = new Set(tarjetas.map((t) => t.id))
+  if (!confirmado && pagos.some((p) => !p.ejecutado && !conocidas.has(p.pagoTarjeta!.tarjetaId))) {
+    return syncPagosTarjeta(await getOrInitSettings('shared'), mesVisto, true)
+  }
 
   const { inserts, updates, borrar } = planificarPagos(s, { consumos, pagos, cuotas, reales, resumenes, manuales }, mesVisto)
 
@@ -817,6 +829,7 @@ export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<
 let timer: ReturnType<typeof setTimeout> | null = null
 let enCurso: Promise<void> | null = null
 let pendiente = false
+let pausado = false
 
 /**
  * Programa una sincronización (con espera, para agrupar cambios seguidos).
@@ -826,16 +839,31 @@ export function programarSyncPagos(delayMs = 1200) {
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = null
-    if (enCurso) { pendiente = true; return }
+    if (enCurso || pausado) { pendiente = true; return }
+    // Con ajustes de fábrica o del caché los pagos saldrían mal; al cargarse se vuelve a llamar
+    if (!ajustesCargados()) return
     const s = useSettingsStore.getState().settings
     if (!s) return
     enCurso = syncPagosTarjeta(s, useTransactionStore.getState().currentMonth)
       .catch((err) => console.warn('[tarjetas] no se pudieron sincronizar los pagos:', err))
       .finally(() => {
         enCurso = null
-        if (pendiente) { pendiente = false; programarSyncPagos(0) }
+        if (pendiente && !pausado) { pendiente = false; programarSyncPagos(0) }
       })
   }, delayMs)
+}
+
+/** Ejecuta `fn` sin sincronizaciones de pagos en el medio y recalcula al final */
+export async function sinSyncPagos<T>(fn: () => Promise<T>): Promise<T> {
+  pausado = true
+  try {
+    await enCurso
+    return await fn()
+  } finally {
+    pausado = false
+    pendiente = false
+    programarSyncPagos(0)
+  }
 }
 
 /**

@@ -36,7 +36,7 @@ import {
   createRecurringTransactions,
   countMonthTransactions,
 } from '@finanzas/core/lib/transactions'
-import { exportBackup, downloadBackup, importBackup, parseBackupFile } from '@finanzas/core/lib/backup'
+import { Backup, exportBackup, downloadBackup, importBackup, leerBackup, contenidoBackup, resumenFilas } from '@finanzas/core/lib/backup'
 import { monthLabel, SHARED_USER_ID } from '@finanzas/core/lib/constants'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -125,6 +125,8 @@ export default function AjustesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [backupAction, setBackupAction] = useState<string | null>(null)
   const [backupResult, setBackupResult] = useState<string | null>(null)
+  // Archivo elegido, a la espera de confirmar: importar reemplaza datos
+  const [backupPendiente, setBackupPendiente] = useState<Backup | null>(null)
 
   // Ahorro links
   const [newLinkCatId, setNewLinkCatId] = useState('')
@@ -268,6 +270,9 @@ export default function AjustesPage() {
       await updateSettings(SHARED_USER_ID, { [key]: list })
     } catch (err) {
       console.error('[ajustes] reorder error:', err)
+      // No se guardó: la pantalla vuelve al orden real
+      const actual = useSettingsStore.getState().settings ?? s
+      setSettings({ ...actual, [key]: s[key] })
     }
   }
 
@@ -469,28 +474,42 @@ export default function AjustesPage() {
   // ── Export/Import ────────────────────────────────────────────────────────────
   async function handleExport() {
     setBackupAction('exportando')
+    setBackupResult(null)
     try {
-      const data = await exportBackup(SHARED_USER_ID)
+      const data = await exportBackup()
       downloadBackup(data)
-      setBackupResult(`Backup exportado: ${data.transactions.length} movimientos, ${data.assets.length} activos.`)
+      setBackupResult(`Backup exportado: ${contenidoBackup(data)}.`)
     } catch (e) {
-      setBackupResult('Error al exportar: ' + String(e))
+      setBackupResult('No se exportó: ' + (e instanceof Error ? e.message : String(e)))
     } finally { setBackupAction(null) }
   }
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    setBackupResult(null)
+    setBackupPendiente(null)
+    try {
+      setBackupPendiente(leerBackup(await file.text()))
+    } catch (err) {
+      setBackupResult('No se importó: ' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  async function handleConfirmarImport() {
+    if (!backupPendiente) return
     setBackupAction('importando')
     try {
-      const data   = await parseBackupFile(file)
-      const result = await importBackup(SHARED_USER_ID, data)
-      setBackupResult(`Importados: ${result.transactions} movimientos, ${result.assets} activos, ${result.budgets} presupuestos.`)
+      const r = await importBackup(backupPendiente)
+      setBackupResult(`Importados: ${resumenFilas(r.filas)}.`
+        + (r.resumenesOmitidos ? ` Resúmenes omitidos: ${r.resumenesOmitidos} (ya hay uno más nuevo del mismo emisor y mes).` : ''))
     } catch (err) {
-      setBackupResult('Error: ' + String(err))
+      setBackupResult('Error al importar: ' + (err instanceof Error ? err.message : String(err)))
     } finally {
       setBackupAction(null)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      setBackupPendiente(null)
     }
   }
 
@@ -1098,7 +1117,7 @@ export default function AjustesPage() {
             tint="#6b6a66"
             hint="Backup en JSON"
             open={openSection === 'datos'}
-            onToggle={() => { toggle('datos'); setBackupResult(null) }}
+            onToggle={() => { toggle('datos'); setBackupResult(null); setBackupPendiente(null) }}
           >
             <div className="space-y-2 pt-1">
               <ActionButton icon={<Download size={14} />} label="Exportar backup" sublabel="Descarga todos tus datos como archivo JSON" onClick={handleExport} loading={backupAction === 'exportando'} color="blue" />
@@ -1115,6 +1134,33 @@ export default function AjustesPage() {
                 <ChevronRight size={13} className="opacity-40 flex-shrink-0" />
               </button>
               <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={handleImportFile} />
+              {backupPendiente && (
+                <div className="bg-amber-500/10 ring-1 ring-amber-500/25 rounded-2xl px-3 py-3 space-y-2.5">
+                  <p className="text-xs text-gray-700 leading-relaxed">
+                    <span className="font-bold">
+                      Respaldo{backupPendiente.exportedAt ? ` del ${new Date(backupPendiente.exportedAt).toLocaleDateString('es-AR')}` : ''}:
+                    </span>{' '}
+                    {contenidoBackup(backupPendiente)}. Lo que ya existe se reemplaza por la versión del archivo y lo que se borró vuelve a aparecer.
+                    {backupPendiente.version !== 3 && ' Es un respaldo del formato anterior: no restaura ajustes, consumos, cuotas ni resúmenes.'}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setBackupPendiente(null)}
+                      disabled={!!backupAction}
+                      className="flex-1 h-10 rounded-xl bg-gray-500/10 text-gray-700 text-sm font-semibold disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      onClick={handleConfirmarImport}
+                      disabled={!!backupAction}
+                      className="flex-1 h-10 rounded-xl bg-amber-600 text-white text-sm font-semibold disabled:opacity-50"
+                    >
+                      {backupAction === 'importando' ? 'Restaurando...' : 'Restaurar'}
+                    </button>
+                  </div>
+                </div>
+              )}
               {backupResult && (
                 <div className="bg-blue-500/10 ring-1 ring-blue-500/25 rounded-2xl px-3 py-2.5 text-xs text-blue-600 font-medium">
                   {backupResult}

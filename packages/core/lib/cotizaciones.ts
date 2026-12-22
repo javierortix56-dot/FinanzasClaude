@@ -11,7 +11,7 @@
 // `historialTipoCambio` (promedio de cada mes pasado). Las conversiones usan
 // la cotización del mes de cada movimiento (ver currency.ts).
 import { ExchangeRateRecord, FuenteCambio, PrecioCambio, PrecioCambioCOP, PreciosCambio, Settings } from '../types'
-import { updateSettings } from './settings'
+import { guardarSettings, updateSettings } from './settings'
 import { shiftMonth } from './constants'
 
 const CASA: Record<Exclude<FuenteCambio, 'manual'>, string> = { mep: 'bolsa', oficial: 'oficial', blue: 'blue' }
@@ -300,7 +300,7 @@ export function syncCotizaciones(s: Settings, { force = false } = {}): Promise<R
     for (const r of nuevos) porMes.set(r.mes, r)
     const historialTipoCambio = [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes))
 
-    await updateSettings('shared', {
+    await guardarSettings('shared', {
       tipoCambio: { ARS_USD: hoy.ARS_USD, COP_USD: hoy.COP_USD },
       historialTipoCambio,
       // Si una fuente falló no se marca como actualizada: se reintenta al próximo arranque
