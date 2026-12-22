@@ -53,7 +53,8 @@ globalThis.fetch = (async (entrada: string | URL | Request, init: RequestInit = 
   if (metodo === 'GET') {
     lecturas.push(tabla)
     if (falla.leer.has(tabla)) return json({ message: 'sin conexión' }, 400)
-    const todas = elegidas()
+    const todas = elegidas().map((f) => (url.searchParams.get('select')?.includes('resumen_items(')
+      ? { ...f, resumen_items: (db.resumen_items ?? []).filter((i) => i.resumen_id === f.id) } : f))
     const desde = Number(url.searchParams.get('offset') ?? 0)
     const n = Math.min(Number(url.searchParams.get('limit') ?? MAX_FILAS), MAX_FILAS)
     const pagina = todas.slice(desde, desde + n)
@@ -69,6 +70,12 @@ globalThis.fetch = (async (entrada: string | URL | Request, init: RequestInit = 
     if (fs.some((f) => falla.ids.has(String(f.id)))) return json({ message: 'rechazado' }, 400)
     for (const f of fs) Object.assign(f, cuerpo)
     return devolver(fs, 200)
+  }
+  if (metodo === 'DELETE') {
+    const fs = elegidas()
+    if (fs.some((f) => falla.ids.has(String(f.id)))) return json({ message: 'rechazado' }, 400)
+    db[tabla] = filas.filter((f) => !fs.includes(f))
+    return json(null, 204)
   }
   const escritas: Fila[] = []
   const conflicto = url.searchParams.get('on_conflict')?.split(',')

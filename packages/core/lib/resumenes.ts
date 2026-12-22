@@ -230,40 +230,70 @@ export async function fetchResumenes(): Promise<Resumen[]> {
 
 /** ¿Ya hay un resumen del mismo emisor y período? (se reemplaza al guardar) */
 export async function existeResumen(emisor: string, periodo: string): Promise<boolean> {
-  const { count } = await supabase
+  const { count, error } = await supabase
     .from('resumenes')
     .select('id', { count: 'exact', head: true })
     .eq('emisor', emisor)
     .eq('periodo', periodo)
+  if (error) throw error
   return (count ?? 0) > 0
 }
 
-/** Guarda (o reemplaza si ya existe el mismo emisor + período) */
-export async function guardarResumen(r: Resumen): Promise<string> {
-  await supabase.from('resumenes').delete().eq('emisor', r.emisor).eq('periodo', r.periodo)
-  const { data, error } = await supabase
-    .from('resumenes')
-    .insert({
-      emisor: r.emisor, tipo: r.tipo, periodo: r.periodo, moneda: r.moneda,
-      total: r.total, archivo: r.archivo, creado_por: r.creadoPor, detalle: r.detalle,
-    })
-    .select('id')
-    .single()
+const filasDe = (r: Resumen, id: string) => r.items.map((i) => ({
+  resumen_id: id, fecha: i.fecha, descripcion: i.descripcion, comercio: i.comercio,
+  monto: i.monto, moneda: i.moneda, cuota_actual: i.cuotaActual, cuota_total: i.cuotaTotal,
+  tipo: i.tipo, categoria: i.categoria, titular: i.titular,
+}))
+
+/** Guarda los renglones y devuelve sus ids */
+async function insertarItems(r: Resumen, id: string): Promise<string[]> {
+  if (r.items.length === 0) return []
+  const { data, error } = await supabase.from('resumen_items').insert(filasDe(r, id)).select('id')
   if (error) throw error
-  const id = data.id as string
-  if (r.items.length > 0) {
-    const { error: e2 } = await supabase.from('resumen_items').insert(
-      r.items.map((i) => ({
-        resumen_id: id, fecha: i.fecha, descripcion: i.descripcion, comercio: i.comercio,
-        monto: i.monto, moneda: i.moneda, cuota_actual: i.cuotaActual, cuota_total: i.cuotaTotal,
-        tipo: i.tipo, categoria: i.categoria, titular: i.titular,
-      })),
-    )
-    if (e2) {
+  return (data ?? []).map((i) => i.id as string)
+}
+
+/**
+ * Guarda el resumen. Si ya existe el mismo emisor + período lo reemplaza, y los
+ * renglones anteriores se borran recién cuando los nuevos están guardados: si se
+ * corta la conexión no se pierde el que estaba.
+ */
+export async function guardarResumen(r: Resumen): Promise<string> {
+  const cabecera = {
+    emisor: r.emisor, tipo: r.tipo, periodo: r.periodo, moneda: r.moneda,
+    total: r.total, archivo: r.archivo, creado_por: r.creadoPor, detalle: r.detalle,
+  }
+  const { data: previo, error: errorPrevio } = await supabase
+    .from('resumenes').select('id, resumen_items(id)')
+    .eq('emisor', r.emisor).eq('periodo', r.periodo).maybeSingle()
+  if (errorPrevio) throw errorPrevio
+
+  if (!previo) {
+    const { data, error } = await supabase.from('resumenes').insert(cabecera).select('id').single()
+    if (error) throw error
+    const id = data.id as string
+    try {
+      await insertarItems(r, id)
+    } catch (err) {
       await supabase.from('resumenes').delete().eq('id', id)
-      throw e2
+      throw err
+    }
+    return id
+  }
+
+  const id = previo.id as string
+  const viejos = ((previo.resumen_items ?? []) as { id: string }[]).map((i) => i.id)
+  const nuevos = await insertarItems(r, id)
+  if (viejos.length > 0) {
+    const { error } = await supabase.from('resumen_items').delete().in('id', viejos)
+    if (error) {
+      // Quedan los anteriores: se quitan los nuevos para no contar dos veces
+      if (nuevos.length > 0) await supabase.from('resumen_items').delete().in('id', nuevos)
+      throw error
     }
   }
+  const { error } = await supabase.from('resumenes').update(cabecera).eq('id', id)
+  if (error) throw error
   return id
 }
 

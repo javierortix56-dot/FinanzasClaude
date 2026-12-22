@@ -14,7 +14,7 @@
 //
 // Para no contar dos veces el mismo dinero:
 //   - caja / balance / ingresos: cuentan los pagos, no los consumos con tarjeta
-//   - análisis por categoría y presupuestos: cuentan los consumos, no los pagos
+//   - análisis por categoría: cuenta los consumos, no los pagos
 import { supabase } from './supabase'
 import { agruparAbonos, fusionarAbonos } from './abonos'
 import { rowToTx, txToRow } from './transactions'
@@ -54,7 +54,7 @@ export function cuentaEnCaja(t: Transaction): boolean {
 /**
  * Cuenta para el plan por categoría (cupos) y el cierre: los pagos de tarjeta
  * quedan afuera porque se muestran aparte. Para sumar gasto por categoría
- * (análisis, inicio, presupuestos) usar `aCategorias`.
+ * (análisis, inicio) usar `aCategorias`.
  */
 export function cuentaEnCategorias(t: Transaction): boolean {
   return !esPagoTarjeta(t)
@@ -118,7 +118,6 @@ export function saldoQuePasa(t: Transaction): number {
 // ── Abonos ───────────────────────────────────────────────────────────────────
 
 export const totalAbonos = (abonos: AbonoTarjeta[]) => r2(abonos.reduce((s, a) => s + a.monto, 0))
-export const totalPagado = (abonos: AbonoTarjeta[]) => r2(abonos.filter((a) => a.pagado).reduce((s, a) => s + a.monto, 0))
 
 /** El pago queda pagado cuando todos sus abonos se pagaron (y hay algo abonado) */
 export const abonosCompletos = (abonos: AbonoTarjeta[]) => abonos.length > 0 && abonos.every((a) => a.pagado)
@@ -913,35 +912,6 @@ export async function sinSyncPagos<T>(fn: () => Promise<T>): Promise<T> {
     pendiente = false
     programarSyncPagos(0)
   }
-}
-
-/**
- * Fija cuánto se abona de un pago. Si es menos que el total, la diferencia
- * pasa al pago del mes siguiente. Se puede abonar más que el total (es una
- * estimación): lo pagado de más no se recorta ni se arrastra.
- */
-export async function registrarAbono(tx: Transaction, abono: number): Promise<void> {
-  const p = tx.pagoTarjeta
-  if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
-  const monto = r2(Math.max(abono, 0))
-  // Un abono único reemplaza la lista de abonos, si había
-  const pagoTarjeta: PagoTarjeta = { ...p, abonoManual: Math.abs(monto - p.total) > 0.005 }
-  delete pagoTarjeta.abonos
-  const asignaciones = reescalar(tx.asignaciones, monto)
-  const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
-  const { error } = await supabase.from('movimientos').update({
-    amount: monto,
-    orig_amt: monto,
-    children: {
-      ...(current?.children ?? {}),
-      pagoTarjeta,
-      asignaciones,
-      asignadoA: asignaciones[0]?.ingresoId ?? null,
-    },
-  }).eq('id', tx.id)
-  if (error) throw error
-  useTransactionStore.getState().patchTransaction(tx.id, { monto, pagoTarjeta, asignaciones })
-  programarSyncPagos(0)
 }
 
 /** Nueva tarjeta: sus cuotas cuentan desde el pago del mes que viene */

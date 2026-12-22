@@ -27,9 +27,6 @@
   --shadow-lift: 0 2px 6px rgba(31, 35, 40, 0.06), 0 18px 36px -16px rgba(38, 54, 63, 0.28);
 
   color-scheme: light;
-  --blob-1: #e7e2d8;
-  --blob-2: #dde5e8;
-  --blob-3: #ebe4d6;
 }
 
 /* Escalas de Tailwind remapeadas a la paleta: los usos sueltos de
@@ -128,9 +125,6 @@
     --shadow-lift: 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 48px -16px rgba(0, 0, 0, 0.7);
 
     color-scheme: dark;
-    --blob-1: #1c2226;
-    --blob-2: #1a2327;
-    --blob-3: #1f2224;
 
     /* Rampa de grises invertida (50 = fondos, 900 = texto principal) */
     --color-gray-50:  #181c1f;
@@ -186,9 +180,6 @@
   --shadow-lift: 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 48px -16px rgba(0, 0, 0, 0.7);
 
   color-scheme: dark;
-  --blob-1: #1c2226;
-  --blob-2: #1a2327;
-  --blob-3: #1f2224;
 
   /* Rampa de grises invertida (50 = fondos, 900 = texto principal) */
   --color-gray-50:  #181c1f;
@@ -241,9 +232,6 @@
   --glass-strong: rgba(20, 20, 31, 0.92);
   --sheet: rgba(16, 16, 26, 0.97);
   --hairline: rgba(255, 255, 255, 0.07);
-  --blob-1: #12121e;
-  --blob-2: #111a24;
-  --blob-3: #14141c;
 
   --color-gray-50:  #11111c;
   --color-gray-100: #1a1a27;
@@ -279,9 +267,6 @@
   --glass-strong: rgba(10, 44, 65, 0.92);
   --sheet: rgba(7, 37, 56, 0.97);
   --hairline: rgba(255, 255, 255, 0.08);
-  --blob-1: #062840;
-  --blob-2: #08304a;
-  --blob-3: #05243a;
 
   --color-gray-50:  #072a3f;
   --color-gray-100: #0d3550;
@@ -379,33 +364,6 @@
   &::-webkit-scrollbar { display: none; }
 }
 
-/* ── Fondo ambiental ──────────────────────────────────────────────────────── */
-@keyframes drift-a {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50%      { transform: translate3d(30px, 40px, 0) scale(1.08); }
-}
-@keyframes drift-b {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50%      { transform: translate3d(-40px, -20px, 0) scale(1.12); }
-}
-
-.ambient-blob {
-  /* Paleta nórdica: fondo plano, sin manchas de color */
-  display: none;
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(70px);
-  opacity: 0.55;
-  will-change: transform;
-}
-.ambient-blob.a { animation: drift-a 22s ease-in-out infinite; }
-.ambient-blob.b { animation: drift-b 26s ease-in-out infinite; }
-.ambient-blob.c { animation: drift-a 30s ease-in-out infinite reverse; }
-
-@media (prefers-reduced-motion: reduce) {
-  .ambient-blob { animation: none !important; }
-}
-
 /* Skeleton con brillo en barrido */
 @keyframes shimmer {
   100% { transform: translateX(100%); }
@@ -451,7 +409,6 @@ html {
 }
 
 body {
-  /* Transparente: el fondo ambiental (fixed, z negativo) se ve a través */
   background: transparent;
   color: var(--foreground);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -483,11 +440,6 @@ input, select, textarea {
 .amount-input { font-size: 30px; }
 .amount-input-xl { font-size: 40px; }
 
-.blur-amount {
-  filter: blur(8px);
-  user-select: none;
-}
-
 /* Accesibilidad: con "Reducir transparencia" las superficies glass pasan a
    ser sólidas (también alivia el costo del blur en equipos modestos). */
 @media (prefers-reduced-transparency: reduce) {
@@ -496,5 +448,4 @@ input, select, textarea {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  .ambient-blob { display: none; }
 }

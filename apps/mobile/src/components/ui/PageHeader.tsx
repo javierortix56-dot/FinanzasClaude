@@ -15,7 +15,7 @@ interface HeaderProps {
   children?: React.ReactNode
 }
 
-/** Encabezado "large title" de cada pantalla, transparente sobre el fondo ambiental */
+/** Encabezado "large title" de cada pantalla, transparente sobre el fondo */
 export default function PageHeader({ title, subtitle, actions, children }: HeaderProps) {
   return (
     <header className="px-4 pt-[max(2.75rem,env(safe-area-inset-top))] pb-3 flex-shrink-0">

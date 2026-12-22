@@ -145,10 +145,6 @@ export function cuotasRestantes(c: CompraCuotas, mes: string): number {
   return Math.max(c.totalCuotas - n + 1, 0) // incluye la del mes actual
 }
 
-export function estaActiva(c: CompraCuotas, mes: string): boolean {
-  return cuotasRestantes(c, mes) > 0
-}
-
 /**
  * Compromiso mensual de cuotas para los próximos `n` meses desde `desdeMes`
  * (inclusive). Devuelve los montos SIN convertir, agrupados por moneda, para

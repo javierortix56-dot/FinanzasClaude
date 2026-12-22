@@ -6,12 +6,6 @@ import type { Transition } from 'motion/react'
 /** Resorte estándar para layout, pills y tarjetas */
 export const spring: Transition = { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }
 
-/** Resorte suave para sheets y elementos grandes */
-export const springSoft: Transition = { type: 'spring', stiffness: 300, damping: 32, mass: 0.9 }
-
-/** Resorte con un toque de rebote para feedback (checks, FAB) */
-export const springPop: Transition = { type: 'spring', stiffness: 520, damping: 22 }
-
 /** Rebote corto por keyframes (los resortes solo admiten 2 keyframes) */
 export const pulse: Transition = { duration: 0.32, ease: 'easeOut' }
 

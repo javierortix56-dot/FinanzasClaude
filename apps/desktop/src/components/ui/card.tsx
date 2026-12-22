@@ -1,6 +1,5 @@
 'use client'
 
-import { HTMLAttributes } from 'react'
 import { motion, type HTMLMotionProps } from 'motion/react'
 import { cn } from '@finanzas/core/lib/utils'
 
@@ -21,20 +20,4 @@ export function Card({ className, delay = 0, ...props }: CardProps) {
       {...props}
     />
   )
-}
-
-export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('px-6 pt-5 pb-3', className)} {...props} />
-}
-
-export function CardTitle({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('eyebrow', className)} {...props} />
-}
-
-export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('px-6 pb-6', className)} {...props} />
-}
-
-export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('px-6 py-4 border-t border-hairline', className)} {...props} />
 }

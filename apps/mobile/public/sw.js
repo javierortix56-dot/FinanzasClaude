@@ -1,4 +1,14 @@
-const CACHE_NAME = 'finanzas-jm-v5'
+const CACHE_NAME = 'finanzas-jm-v6'
+// Archivos de cada versión publicada: se conservan los últimos, los viejos se borran
+const STATIC_CACHE = 'finanzas-jm-static-v1'
+const MAX_STATIC = 200
+
+async function guardarEstatico(request, response) {
+  const cache = await caches.open(STATIC_CACHE)
+  await cache.put(request, response)
+  const claves = await cache.keys()
+  await Promise.all(claves.slice(0, Math.max(claves.length - MAX_STATIC, 0)).map((k) => cache.delete(k)))
+}
 
 // Assets to cache on install (app shell)
 const PRECACHE_URLS = [
@@ -25,7 +35,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && key !== STATIC_CACHE)
           .map((key) => caches.delete(key))
       )
     )
@@ -33,12 +43,12 @@ self.addEventListener('activate', (event) => {
   self.clients.claim()
 })
 
-// ── Fetch: network-first for API/Firebase, cache-first for static assets ───────
+// ── Fetch: network-first for pages, cache-first for static assets ───────
 self.addEventListener('fetch', (event) => {
   const { request } = event
   const url = new URL(request.url)
 
-  // Skip non-GET and cross-origin requests (Firebase, Google APIs, etc.)
+  // Skip non-GET and cross-origin requests (Supabase, etc.)
   if (request.method !== 'GET') return
   if (url.origin !== self.location.origin) return
 
@@ -73,8 +83,7 @@ self.addEventListener('fetch', (event) => {
         (cached) =>
           cached ||
           fetch(request).then((response) => {
-            const clone = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
+            if (response.ok) event.waitUntil(guardarEstatico(request, response.clone()))
             return response
           })
       ).catch(() => fetch(request))

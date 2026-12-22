@@ -12,7 +12,6 @@ import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { Card } from '@/components/ui/card'
 import { MoneyText } from '@/components/MoneyText'
@@ -107,7 +106,6 @@ export default function DashboardPage() {
   const { settings } = useSettingsStore()
   const { transactions, currentMonth } = useTransactionStore()
   const { assets } = useAssetStore()
-  const budgets = useBudgetStore((st) => st.budgets)
   const openEditModal = useUIStore((st) => st.openEditModal)
   const sinAsignarCount = useSinAsignar()
 
@@ -144,7 +142,7 @@ export default function DashboardPage() {
   const ingresos = transactions.filter((t) => t.tipo === 'ingreso')
   // Caja: los consumos con tarjeta salen el mes siguiente (en el pago)
   const egresos = transactions.filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t))
-  // Categorías y presupuestos: los consumos sí; del pago de tarjeta, solo lo que no son consumos
+  // Categorías: los consumos sí; del pago de tarjeta, solo lo que no son consumos
   const gastos = aCategorias(transactions).filter((t) => t.tipo === 'egreso')
   const totalGastos = gastos.reduce((sum, t) => sum + txToBase(t, base, s), 0)
   const totalIngresos = ingresos.reduce((sum, t) => sum + txToBase(t, base, s), 0)
@@ -189,21 +187,9 @@ export default function DashboardPage() {
   const insights = ready
     ? computeInsights({
         transactions, prevTransactions: grouped[shiftMonth(currentMonth, -1)] ?? [],
-        budgets, settings: s, base, month: currentMonth,
+        settings: s, base, month: currentMonth,
       })
     : []
-
-  // Presupuestos del mes con su avance
-  const presupuestos = budgets
-    .filter((b) => b.mes === currentMonth && b.limite > 0)
-    .map((b) => {
-      const gastado = gastos
-        .filter((t) => t.categoria === b.categoria || getParentGroup(t.categoria, s.categoriasGasto)?.id === b.categoria)
-        .reduce((sum, t) => sum + txToBase(t, base, s), 0)
-      const enMoneda = toBase(gastado, base, b.moneda as Currency, s, b.mes)
-      return { b, cat: getCatFromSettings(b.categoria, s), gastado: enMoneda, pct: (enMoneda / b.limite) * 100 }
-    })
-    .sort((a, b) => b.pct - a.pct)
 
   return (
     <PageScroll className="space-y-5">
@@ -295,43 +281,12 @@ export default function DashboardPage() {
 
       <TarjetasResumen transactions={transactions} settings={s} month={currentMonth} />
 
-      {/* ── Insights + presupuestos ── */}
-      {(insights.length > 0 || presupuestos.length > 0) && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-          {insights.length > 0 && (
-            <Card delay={0.2} className={`p-5 ${presupuestos.length > 0 ? 'xl:col-span-2' : 'xl:col-span-3'}`}>
-              <div className="eyebrow mb-4 inline-flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" /> Lo más importante</div>
-              <InsightsList insights={insights} base={base} columns={presupuestos.length > 0 ? 1 : 2} />
-            </Card>
-          )}
-          {presupuestos.length > 0 && (
-            <Card delay={0.23} className={`p-5 ${insights.length > 0 ? '' : 'xl:col-span-3'}`}>
-              <div className="eyebrow mb-4">Presupuestos del mes</div>
-              <div className="space-y-3.5">
-                {presupuestos.map(({ b, cat, gastado, pct }) => {
-                  const color = pct >= 100 ? 'var(--expense)' : pct >= 80 ? 'var(--unassigned)' : 'var(--income)'
-                  return (
-                    <div key={b.id ?? b.categoria}>
-                      <div className="flex items-center justify-between text-sm mb-1.5">
-                        <span className="flex items-center gap-2 font-medium text-foreground min-w-0">
-                          <span className="h-6 w-6 rounded-lg inline-flex items-center justify-center shrink-0" style={{ background: (cat?.color ?? '#94a3b8') + '22', color: cat?.color ?? '#94a3b8' }}>
-                            <CategoryIcon cat={cat ?? { id: b.categoria }} size={13} />
-                          </span>
-                          <span className="truncate">{cat?.nombre ?? b.categoria}</span>
-                        </span>
-                        <span className="text-xs font-semibold tnum" style={{ color }}>{Math.round(pct)}%</span>
-                      </div>
-                      <ProgressBar value={pct} color={color} height={6} />
-                      <div className="text-[11px] text-muted mt-1 tnum">
-                        <MoneyText amount={gastado} currency={b.moneda} /> de <MoneyText amount={b.limite} currency={b.moneda} />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </Card>
-          )}
-        </div>
+      {/* ── Insights ── */}
+      {insights.length > 0 && (
+        <Card delay={0.2} className="p-5">
+          <div className="eyebrow mb-4 inline-flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" /> Lo más importante</div>
+          <InsightsList insights={insights} base={base} columns={2} />
+        </Card>
       )}
 
       <CuposDelMes transactions={transactions} month={currentMonth} base={base} s={s} />

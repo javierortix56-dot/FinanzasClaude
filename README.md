@@ -39,9 +39,10 @@ FinanzasClaude es un tracker financiero personal pensado para **dos personas que
 - **Asignar** cada egreso a un ingreso concreto para saber con qué plata se pagó cada cosa.
 - Gestionar el **patrimonio** (activos y pasivos), con metas de ahorro e historial mensual de saldos.
 - Visualizar **análisis** históricos: comparativas mes a mes, distribución por categoría y evolución a 6 meses.
-- Definir **presupuestos** por categoría y mes.
+- Fijar **cupos** por categoría y comparar lo planificado con lo real.
+- Seguir **tarjetas de crédito**: cuotas, pagos del mes y resúmenes importados (PDF, Excel o CSV) leídos con IA.
 
-La arquitectura es intencionalmente sencilla en cuanto a usuarios: **no hay login por persona**. Todos los datos comparten un mismo registro en Supabase y la autoría de cada movimiento se guarda en un campo (`creadoPor`). Esto hace que ambas personas vean siempre exactamente los mismos datos, sin fricción de cuentas ni permisos.
+Cada persona **inicia sesión con su email y contraseña** (Supabase Auth), y solo entran los emails de la tabla `allowed_users`. Los datos son compartidos: ambas ven lo mismo, y la autoría de cada movimiento se guarda en un campo (`creadoPor`).
 
 Hay **dos frontends** que consumen la misma base de datos:
 
@@ -62,9 +63,10 @@ Ambas comparten **`packages/core`** (`@finanzas/core`): tipos, capa de acceso a 
 | **Movimientos** | CRUD completo, sub-pestañas ingreso/egreso, búsqueda, swipe para ejecutar / editar / eliminar / clonar, etiquetas y nota extendida, marcar como ejecutado |
 | **Asignación** | Agrupación de egresos bajo el ingreso asignado, auto-asignación por fecha, selección múltiple, reasignación masiva y desasignación |
 | **Patrimonio** | Activos y pasivos en USD, neto, metas de ahorro con barra de progreso, **snapshots mensuales** de saldo + aporte, gráfico apilado de aportes vs. revalorización |
-| **Análisis** | Comparativa vs. mes anterior, donut por categoría con drill-down a subcategoría, gráfico de líneas a 6 meses (ingresos / egresos / balance), barras de presupuesto, pestaña Piloto (proyección) |
+| **Análisis** | Comparativa vs. mes anterior, donut por categoría con drill-down a subcategoría, gráfico de líneas a 6 meses (ingresos / egresos / balance) y pestaña Resúmenes |
 | **Ajustes** | Tipos de cambio con historial mensual, árbol de categorías editable (gasto e ingreso), tipos de activo/pasivo, **vínculos de ahorro**, acciones de mes (cerrar, clonar, recurrentes, borrar) y backup JSON |
-| **Multi-moneda** | ARS, COP y USD con tasas manuales e historial por mes para cálculos históricos precisos |
+| **Plan** | Cupos por categoría, pagos del mes, planificado contra real y cierre de mes |
+| **Multi-moneda** | ARS, COP y USD con cotización automática o manual e historial por mes para cálculos históricos precisos |
 | **Tiempo real** | Suscripciones de Supabase: cualquier cambio se refleja al instante en ambos dispositivos |
 | **PWA** | Instalable en Android/iOS, service worker con cache de app-shell para lectura offline |
 
@@ -77,8 +79,8 @@ Ambas comparten **`packages/core`** (`@finanzas/core`): tipos, capa de acceso a 
 - **React 19.2.4**
 - **TypeScript 5** — modo estricto (`strict: true`)
 - **Tailwind CSS 4** — utility-first (vía `@tailwindcss/postcss`)
-- **Radix UI** — primitivos accesibles (`dialog`, `dropdown-menu`, `tabs`, `toast`, `progress`, `label`, `separator`, `slot`)
-- **class-variance-authority** + **clsx** + **tailwind-merge** — composición de clases (`cn()`)
+- **Radix UI** (`dialog`) — ventanas y hojas accesibles
+- **clsx** + **tailwind-merge** — composición de clases (`cn()`)
 - **lucide-react 0.577** — iconografía
 - Gráficos hechos a mano en **SVG** (sin librerías de charting)
 
@@ -119,8 +121,8 @@ Ambas comparten **`packages/core`** (`@finanzas/core`): tipos, capa de acceso a 
               │           Supabase            │
               │   PostgreSQL + Realtime       │
               │                               │
-              │   movimientos · cuentas ·     │
-              │   configuracion               │
+              │   Auth · Edge Functions       │
+              │   (tablas: Modelo de datos)   │
               └──────────────────────────────┘
 ```
 
@@ -140,7 +142,6 @@ FinanzasClaude/
 ├── apps/
 │   ├── mobile/                   # App móvil (PWA) — finanzas-jm
 │   │   ├── next.config.ts        # transpilePackages + headers de seguridad + sw
-│   │   ├── components.json       # Config shadcn/ui
 │   │   ├── vercel.json
 │   │   ├── public/
 │   │   │   ├── sw.js              # Service worker (cache app-shell)
@@ -153,7 +154,8 @@ FinanzasClaude/
 │   │       │   │   ├── layout.tsx     # Bottom nav + FAB + suscripciones globales
 │   │       │   │   ├── dashboard/     # Resumen + Movimientos + Asignación
 │   │       │   │   ├── patrimonio/    # Activos, pasivos, snapshots, metas
-│   │       │   │   ├── analisis/      # Histórico + Piloto
+│   │       │   │   ├── plan/          # Cupos, pagos del mes, planificado vs. real
+│   │       │   │   ├── analisis/      # Histórico + Resúmenes
 │   │       │   │   └── ajustes/       # Configuración
 │   │       │   ├── layout.tsx     # Root layout (AuthProvider + SW registrar)
 │   │       │   ├── page.tsx       # Redirige a /dashboard
@@ -163,9 +165,11 @@ FinanzasClaude/
 │   │           ├── transactions/ # TransactionModal, TAccountView, lista, swipe
 │   │           ├── assignment/   # AssignmentTab, AssignmentGroup, ReassignModal
 │   │           ├── patrimonio/   # AssetCard, AssetModal, SnapshotModal, chart
-│   │           ├── analisis/     # HistoricoTab, PilotoTab, donuts, líneas, budget
-│   │           ├── ajustes/      # CategoryModal
-│   │           ├── ui/           # Button, Input, Toast
+│   │           ├── analisis/     # HistoricoTab, donuts, líneas
+│   │           ├── consumos/     # Gastos reales, cupos, cierre de mes
+│   │           ├── resumenes/    # ResumenesTab
+│   │           ├── ajustes/      # Categorías, cupos y tarjetas
+│   │           ├── ui/           # Sheet, Card, Toast, Segmented…
 │   │           ├── AuthProvider.tsx
 │   │           └── ServiceWorkerRegistrar.tsx
 │   │
@@ -181,6 +185,7 @@ FinanzasClaude/
 │           │   │   ├── asignaciones/
 │           │   │   ├── cuentas/
 │           │   │   ├── analisis/
+│           │   │   ├── resumenes/
 │           │   │   └── ajustes/
 │           │   ├── layout.tsx
 │           │   └── page.tsx       # Redirige a /dashboard
@@ -201,14 +206,19 @@ FinanzasClaude/
 │       │   ├── transactions.ts    # CRUD + realtime + clonar/recurrentes
 │       │   ├── assets.ts          # CRUD + realtime + snapshots
 │       │   ├── settings.ts        # CRUD + realtime + migraciones
-│       │   ├── budgets.ts         # Presupuestos (en configuracion.app_settings)
+│       │   ├── tarjetas.ts        # Tarjetas y sincronización de sus pagos
+│       │   ├── cuotas.ts          # Compras en cuotas
+│       │   ├── consumos.ts        # Gastos reales
+│       │   ├── resumenes.ts       # Resúmenes importados (lectura con IA)
+│       │   ├── undo.ts            # Acciones con "Deshacer"
 │       │   ├── analytics.ts       # Queries históricas multi-mes
 │       │   ├── currency.ts        # Conversión multi-moneda
 │       │   ├── constants.ts       # Categorías default, usuarios, formateadores
 │       │   ├── backup.ts          # Export/import JSON
 │       │   └── utils.ts           # cn()
-│       └── store/                # Stores Zustand (auth, tx, settings, assets, budgets, ui)
+│       └── store/                # Stores Zustand (auth, tx, settings, assets, ui)
 │
+├── supabase/                     # Migraciones, Edge Functions y notas de seguridad
 ├── finanzas-jm-spec.md           # Especificación original v2.0 (histórica — ver notas)
 ├── AGENTS.md / CLAUDE.md         # Notas para agentes de código
 └── README.md
@@ -279,72 +289,11 @@ El código de dominio usa nombres en **español** (`tipo`, `monto`, `moneda`, �
 
 ### Tipos TypeScript (`packages/core/types/index.ts`)
 
-```ts
-type Currency = 'ARS' | 'COP' | 'USD'
-type TransactionType = 'ingreso' | 'egreso'
-
-interface Transaction {
-  id?: string
-  userId: string
-  tipo: TransactionType
-  monto: number
-  moneda: Currency
-  categoria: string
-  descripcion: string
-  nota: string
-  tags: string[]
-  fecha: { toDate: () => Date }   // shim de compatibilidad (estilo Firestore)
-  ejecutado: boolean
-  asignadoA: string | null         // id del ingreso al que se asignó el egreso
-  creadoPor: string                // 'javier' | 'mary' | 'shared'
-  recurrente?: boolean
-  ahorroAssetId?: string | null    // activo de ahorro vinculado
-}
-
-interface AssetSnapshot {
-  month: string   // 'YYYY-MM'
-  aporte: number  // aporte/retiro neto del mes (+ aporte, − retiro)
-  saldo: number   // saldo al cierre del mes
-}
-
-interface Asset {
-  id?: string
-  userId: string
-  nombre: string
-  tipo: string                       // 'Banco' | 'Efectivo' | 'Cripto' | 'Inversiones' | 'Ahorro' | …
-  clase: 'activo' | 'pasivo'
-  moneda: Currency
-  saldo: number                      // saldo actual
-  fechaAlta: { toDate: () => Date }
-  metaObjetivo: number | null        // meta de ahorro
-  metaMoneda: string | null
-  snapshots: AssetSnapshot[]         // historial mensual
-}
-
-interface Settings {
-  tipoCambio: { ARS_USD: number; COP_USD: number }
-  historialTipoCambio: ExchangeRateRecord[]   // { mes, ARS_USD, COP_USD }
-  categoriasGasto: CategoryGroup[]
-  categoriasIngreso: CategoryGroup[]
-  tiposActivo: string[]
-  tiposPasivo: string[]
-  mesesCerrados?: string[]
-  ahorroLinks?: { categoriaId: string; assetId: string }[]
-}
-
-interface Budget {
-  id?: string
-  userId: string
-  categoria: string
-  mes: string      // 'YYYY-MM'
-  limite: number
-  moneda: string
-}
-```
+Los principales son `Transaction` (movimiento), `Asset` (cuenta, con sus `snapshots` mensuales), `Settings`, `Tarjeta`, `CompraCuotas` y `Resumen`. El archivo es la referencia; acá no se copian para que no queden desactualizados.
 
 ### Tablas de Supabase
 
-Toda la información vive en **tres tablas**. El `user_id` es siempre un UUID compartido fijo (`SHARED_UUID = 00000000-0000-0000-0000-000000000000`); la autoría individual se guarda dentro del JSON `children.creadoPor`.
+Las tres centrales se detallan abajo; el resto está en `supabase/migrations`: `compras_cuotas`, `consumos`, `resumenes` y `resumen_items`, `comercio_reglas`, `push_subscriptions`, `allowed_users` y `app_secrets`. La tabla `presupuestos` quedó sin uso (la reemplazaron los cupos) y solo se conserva por los respaldos. El `user_id` es siempre un UUID compartido fijo (`SHARED_UUID = 00000000-0000-0000-0000-000000000000`); la autoría individual se guarda dentro del JSON `children.creadoPor`.
 
 #### `movimientos` (transacciones)
 
@@ -384,14 +333,14 @@ Toda la información vive en **tres tablas**. El `user_id` es siempre un UUID co
 | Columna | Tipo | Contiene |
 |---|---|---|
 | `user_id` | uuid | UUID compartido (clave de upsert) |
-| `app_settings` | jsonb | `{ tipoCambio, ahorroLinks, budgets[] }` |
+| `app_settings` | jsonb | `{ tipoCambio, ahorroLinks, tarjetas, … }` |
 | `monthly_rates` | jsonb | `historialTipoCambio` (tasas por mes) |
 | `transaction_cats` | jsonb | **`categoriasGasto`** (árbol de gasto) |
 | `categories` | jsonb | **`categoriasIngreso`** (árbol de ingreso) |
 | `account_cats` | jsonb | `{ tiposActivo, tiposPasivo }` |
 | `closed_months` | jsonb | `mesesCerrados` (formato `YYYY-MM`) |
 
-> ⚠️ **Dato importante:** los **presupuestos** (`Budget[]`) no tienen tabla propia: se guardan dentro de `configuracion.app_settings.budgets`. Y ojo con el mapeo de categorías: la columna `transaction_cats` guarda los **gastos** y la columna `categories` guarda los **ingresos**.
+> ⚠️ **Dato importante:** la columna `transaction_cats` guarda los **gastos** y la columna `categories` guarda los **ingresos**.
 
 ---
 
@@ -409,7 +358,7 @@ Toda la comunicación con Supabase está aislada en `packages/core/lib/`. Cada d
 | `transactions.ts` | `subscribeToTransactions(month)`, `addTransaction`, `updateTransaction`, `deleteTransaction` (soft delete), `markEjecutado`, `cloneMonthTransactions`, `createRecurringTransactions`, `cloneTransactionToMonth`, `moveTransactionToMonth`, `countMonthTransactions`, `deleteMonthTransactions` |
 | `assets.ts` | `subscribeToAssets`, `addAsset`, `updateAsset`, `deleteAsset`, `upsertSnapshot`, `adjustAssetSaldo` |
 | `settings.ts` | `getOrInitSettings`, `subscribeToSettings`, `updateSettings`, `DEFAULT_SETTINGS` (+ migración de formato viejo) |
-| `budgets.ts` | `subscribeToBudgets(mes)`, `upsertBudget`, `deleteBudget` |
+| `tarjetas.ts` | `movimientosActualizados`, `ajustesActualizados`, `programarSyncPagos` (recalculan los pagos de tarjeta solo si cambia algo que influye) |
 | `analytics.ts` | `fetchMonthTransactions(month)`, `fetchLastNMonths(n, upToMonth)` |
 | `backup.ts` | `exportBackup`, `downloadBackup`, `leerBackup`, `importBackup` |
 | `currency.ts` | `toUSD`, `toBase` |
@@ -424,14 +373,13 @@ Zustand con un store por dominio (en `packages/core/store/`). Las suscripciones 
 
 | Store | Contenido | Suscripción |
 |---|---|---|
-| `useAuthStore` | `monedaBase: Currency` | — |
+| `useAuthStore` | `user`, `authReady`, `monedaBase` | sesión de Supabase Auth |
 | `useTransactionStore` | `transactions[]`, `currentMonth`, `isLoading`, `prevMonth()`, `nextMonth()` | `subscribeToTransactions(month)` |
 | `useSettingsStore` | `settings`, `hideAmounts`, `toggleHideAmounts()` | `subscribeToSettings()` |
 | `useAssetStore` | `assets[]`, `isLoading` | `subscribeToAssets()` |
-| `useBudgetStore` | `budgets[]`, `getBudget(categoria)` | `subscribeToBudgets(month)` |
 | `useUIStore` | estado del modal de transacción, `editingTransaction`, `toast` | — |
 
-`currentMonth` es la pieza central: cambiar de mes re-dispara las suscripciones de transacciones y presupuestos, y recalcula todos los totales.
+`currentMonth` es la pieza central: cambiar de mes re-dispara las suscripciones de transacciones y recalcula todos los totales.
 
 ---
 
@@ -439,7 +387,7 @@ Zustand con un store por dominio (en `packages/core/store/`). Las suscripciones 
 
 La app maneja tres monedas: **ARS** (peso argentino), **COP** (peso colombiano) y **USD** (dólar).
 
-- Los tipos de cambio se cargan **manualmente** en Ajustes (1 USD = X ARS, 1 USD = Y COP).
+- Los tipos de cambio se actualizan **solos** (dólar MEP y TRM) o se cargan a mano en Ajustes (1 USD = X ARS, 1 USD = Y COP).
 - Se guarda un **historial mensual** (`historialTipoCambio` / columna `monthly_rates`) para que los análisis históricos usen la tasa correcta de cada período.
 - Cada usuario elige su **moneda base** (`monedaBase`), en la que se muestran los totales.
 
@@ -513,9 +461,9 @@ Desde Ajustes → **Vínculos de ahorro** podés conectar una **categoría de ga
 
 ## App mobile — pantallas y flujos
 
-Mobile-first, ancho máximo **390px**, color primario **`#534AB7`** (violeta). El layout `(app)` monta una **barra de navegación inferior** con 4 destinos y un **botón flotante (FAB)** central que abre el modal de nueva transacción. El `TransactionModal` y el `Toast` están montados una sola vez a nivel layout.
+Mobile-first, ancho máximo **390px**, color primario **`#2f5363`** (azul petróleo). El layout `(app)` monta una **barra de navegación inferior** con 4 destinos y un **botón central** para registrar un gasto o planificar un movimiento. El `TransactionModal` y el `Toast` están montados una sola vez a nivel layout.
 
-Navegación inferior: **Resumen** · **Cuentas** · (FAB **+**) · **Análisis** · **Ajustes**.
+Navegación inferior: **Resumen** · **Plan** · (**+**) · **Análisis** · **Ajustes**. Patrimonio se abre desde Ajustes.
 
 ### Resumen (`/dashboard`)
 Header compacto con avatar J&M, navegación de mes (◀ ▶), pills con los tipos de cambio actuales y botón de **ojo** para ocultar/mostrar montos (blur, modo privacidad). Debajo, el balance del mes en moneda base + ingresos / egresos / conversión a USD.
@@ -526,12 +474,15 @@ Header compacto con avatar J&M, navegación de mes (◀ ▶), pills con los tipo
 ### Nueva transacción (FAB)
 Modal para crear/editar: tipo (ingreso/egreso), categoría del árbol, monto + moneda, fecha, marcar ejecutado, asignar a un ingreso (egresos), vincular a activo de ahorro (ingresos), etiquetas y nota.
 
+### Plan (`/plan`)
+Cupos por categoría, pagos del mes (pagados, pendientes y vencidos), planificado contra real y cierre de mes.
+
 ### Cuentas / Patrimonio (`/patrimonio`)
 Tres tarjetas resumen (**Activos · Pasivos · Neto** en USD), gráfico apilado de aportes vs. revalorización, pestañas **Activos / Pasivos**, tarjetas de cuenta con acción "actualizar mes" (snapshot) y modal de alta/edición. Metas de ahorro con barra de progreso.
 
 ### Análisis (`/analisis`)
-- **Histórico:** comparativa vs. mes anterior (balance, ingresos, egresos, nº de transacciones con su variación), donuts por categoría con **drill-down** a subcategoría, gráfico de líneas a 6 meses (ingresos/egresos/balance) y barras de progreso de presupuesto.
-- **Piloto:** proyección del mes en curso (en desarrollo).
+- **Histórico:** comparativa vs. mes anterior (balance, ingresos, egresos, nº de transacciones con su variación), donuts por categoría con **drill-down** a subcategoría y gráfico de líneas a 6 meses (ingresos/egresos/balance).
+- **Resúmenes:** importa resúmenes de tarjeta o cuenta y detecta suscripciones, gastos hormiga, cuotas, cargos y consumos sin cargar.
 
 ### Ajustes (`/ajustes`)
 Secciones colapsables:
@@ -546,7 +497,7 @@ Secciones colapsables:
 
 ## App desktop — pantallas y flujos
 
-Pensada para pantalla grande: **sidebar** persistente (se oculta en pantallas chicas, `< lg`) + **topbar**. El `DataProvider` inicializa settings y abre las suscripciones de transacciones, activos y presupuestos. Comparte exactamente los mismos datos que la app móvil.
+Pensada para pantalla grande: **sidebar** persistente (se oculta en pantallas chicas, `< lg`) + **topbar**. El `DataProvider` inicializa settings y abre las suscripciones de transacciones y activos. Comparte exactamente los mismos datos que la app móvil.
 
 Rutas (sidebar):
 
@@ -557,6 +508,7 @@ Rutas (sidebar):
 | `/asignaciones` | Egresos agrupados por ingreso, selección múltiple, reasignar y auto-asignar |
 | `/cuentas` | Activos / pasivos en USD, metas de ahorro con barra de progreso |
 | `/analisis` | Comparación con mes anterior, donut por categoría, evolución a 6 meses |
+| `/resumenes` | Resúmenes de tarjeta o cuenta importados y su análisis |
 | `/ajustes` | Tipos de cambio, clonar mes, crear recurrentes, vista de categorías |
 
 Incluye atajos como ocultar/mostrar montos y navegación de mes. Los gráficos (`Donut`, `LineChart`) están hechos en **SVG puro**, sin dependencias externas.
@@ -567,10 +519,10 @@ Incluye atajos como ocultar/mostrar montos y navegación de mes. Los gráficos (
 
 La app **mobile** está configurada como Progressive Web App:
 
-- **Manifiesto** (`apps/mobile/src/app/manifest.ts`): nombre "Finanzas J&M", `display: standalone`, orientación `portrait`, `theme_color: #10b981`, iconos 192/512 + maskable.
-- **Service worker** (`apps/mobile/public/sw.js`, cache `finanzas-jm-v5`):
+- **Manifiesto** (`apps/mobile/src/app/manifest.ts`): nombre "Finanzas J&M", `display: standalone`, orientación `portrait`, `theme_color: #f3f1ec`, iconos 192/512 + maskable.
+- **Service worker** (`apps/mobile/public/sw.js`, cache `finanzas-jm-v6`):
   - *install*: pre-cachea las pantallas y los iconos.
-  - *activate*: limpia caches viejas.
+  - *activate*: limpia caches viejas. Los archivos de cada versión publicada van a `finanzas-jm-static-v1`, que conserva los últimos 200.
   - *fetch*: **network-first** para navegación (sin conexión, la última versión guardada de esa pantalla) y **cache-first** para assets estáticos (`_next/static`, imágenes, fuentes, css/js). Sólo intercepta GET del mismo origen.
 - **Registro** vía `ServiceWorkerRegistrar`.
 
@@ -604,7 +556,7 @@ Cada tabla lleva sus filas tal como están en la base (los movimientos borrados 
 npm test
 ```
 
-Cubren la carga y el guardado de ajustes, la sincronización de pagos de tarjeta, el respaldo, la copia de movimientos y los avisos de guardado, con la base simulada en memoria (`packages/core/tests`).
+Cubren la carga y el guardado de ajustes, la sincronización de pagos de tarjeta, el respaldo, la copia de movimientos, el reemplazo de resúmenes y los avisos de guardado, con la base simulada en memoria (`packages/core/tests`).
 
 ---
 
@@ -639,13 +591,13 @@ Headers aplicados desde `next.config.ts`:
   - `Cache-Control: no-cache, no-store, must-revalidate`
   - `Content-Security-Policy: default-src 'self'; script-src 'self'`
 
-A nivel de datos, las credenciales públicas son la **anon key** de Supabase; la protección real debe configurarse con **Row Level Security** en el proyecto Supabase.
+A nivel de datos, las credenciales públicas son la **anon key** de Supabase; la protección real es **Row Level Security**: todas las tablas exigen una sesión iniciada con un email de `allowed_users`. Detalles en `supabase/README.md`.
 
 ---
 
 ## Notas de implementación
 
-- **Modelo de usuario compartido:** todos los registros usan un mismo `user_id` (`SHARED_UUID`). No hay autenticación por persona; la autoría se guarda en `children.creadoPor` (`'javier'` | `'mary'`).
+- **Modelo de usuario compartido:** todos los registros usan un mismo `user_id` (`SHARED_UUID`). El inicio de sesión es por persona, pero los datos son comunes; la autoría se guarda en `children.creadoPor` (`'javier'` | `'mary'`).
 - **Soft deletes:** los movimientos no se borran físicamente; se setea `deleted_at`. Las queries siempre filtran `deleted_at IS NULL`.
 - **Historial de tasas:** las tasas se guardan por mes (`monthly_rates`) para que los análisis históricos sean precisos aunque cambie la tasa actual. *Cerrar mes* congela la tasa vigente.
 - **Recurrentes y clonado:** un movimiento marcado `recurrente` puede instanciarse en el mes siguiente; *clonar mes* copia todos los movimientos. Ambas operaciones resetean `ejecutado`/`asignadoA` y ajustan el día al último día válido del mes destino. Si el destino ya tiene movimientos, la UI pide confirmación para evitar duplicados.

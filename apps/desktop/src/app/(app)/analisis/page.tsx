@@ -6,7 +6,6 @@ import { ArrowDownRight, ArrowUpRight, Lightbulb } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
 import { Card } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { MoneyText } from '@/components/MoneyText'
@@ -30,7 +29,6 @@ type TabCat = 'gastos' | 'ingresos'
 export default function AnalisisPage() {
   const { transactions, currentMonth } = useTransactionStore()
   const settings = useSettingsStore((s) => s.settings) ?? DEFAULT_SETTINGS
-  const budgets = useBudgetStore((s) => s.budgets)
   const { monedaBase } = useAuthStore()
   const base = monedaBase as Currency
 
@@ -91,7 +89,7 @@ export default function AnalisisPage() {
   ] : []
 
   const insights = ready
-    ? computeInsights({ transactions, prevTransactions: prevTxs, budgets, settings, base, month: currentMonth })
+    ? computeInsights({ transactions, prevTransactions: prevTxs, settings, base, month: currentMonth })
     : []
 
   function variation(cur: number, prev: number) {

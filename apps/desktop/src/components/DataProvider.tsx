@@ -4,7 +4,6 @@ import { useEffect, useRef } from 'react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { initAuth } from '@finanzas/core/lib/auth'
 import { subscribeToTransactions } from '@finanzas/core/lib/transactions'
@@ -12,7 +11,6 @@ import { subscribeToSettings } from '@finanzas/core/lib/settings'
 import { syncCotizaciones } from '@finanzas/core/lib/cotizaciones'
 import { ajustesActualizados, movimientosActualizados } from '@finanzas/core/lib/tarjetas'
 import { subscribeToAssets } from '@finanzas/core/lib/assets'
-import { subscribeToBudgets } from '@finanzas/core/lib/budgets'
 import { Settings } from '@finanzas/core/types'
 import LoginScreen from '@/components/auth/LoginScreen'
 import { motion } from 'motion/react'
@@ -22,11 +20,9 @@ export default function DataProvider({ children }: { children: React.ReactNode }
   const { setSettings } = useSettingsStore()
   const { setMonthTransactions } = useTransactionStore()
   const { setAssets } = useAssetStore()
-  const { setBudgets } = useBudgetStore()
   const currentMonth = useTransactionStore((s) => s.currentMonth)
 
-  const txUnsub       = useRef<(() => void) | null>(null)
-  const budgetsUnsub  = useRef<(() => void) | null>(null)
+  const txUnsub = useRef<(() => void) | null>(null)
 
   // Sesión de Supabase Auth → store (resuelve también la sesión inicial)
   useEffect(() => initAuth(), [])
@@ -57,14 +53,9 @@ export default function DataProvider({ children }: { children: React.ReactNode }
       setMonthTransactions(currentMonth, txs)
       movimientosActualizados(currentMonth, txs)
     })
-    budgetsUnsub.current?.()
-    budgetsUnsub.current = subscribeToBudgets(currentMonth, setBudgets)
-    return () => {
-      txUnsub.current?.()
-      budgetsUnsub.current?.()
-    }
+    return () => txUnsub.current?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, currentMonth, setMonthTransactions, setBudgets])
+  }, [user?.id, currentMonth, setMonthTransactions])
 
   if (!authReady) {
     return (

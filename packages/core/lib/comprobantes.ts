@@ -145,7 +145,3 @@ export function categoriaPorDefecto(s: Settings): string {
   const g = grupos.find((x) => /otro/i.test(x.nombre)) ?? grupos[grupos.length - 1]
   return g?.subcategorias.find((c) => c.activa)?.id ?? g?.id ?? 'otros'
 }
-
-export const ETIQUETA_MEDIO: Record<MedioPago, string> = {
-  credito: 'Tarjeta de crédito', debito: 'Débito', efectivo: 'Efectivo', transferencia: 'Transferencia', otro: 'Otro',
-}

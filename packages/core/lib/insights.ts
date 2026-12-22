@@ -1,4 +1,4 @@
-import { Budget, Currency, Settings, Transaction } from '../types'
+import { Currency, Settings, Transaction } from '../types'
 import { toBase, txToBase } from './currency'
 import { aCategorias, cuentaEnCaja } from './tarjetas'
 import { getCatFromSettings, getParentGroup, monthLabel, shiftMonth } from './constants'
@@ -24,7 +24,6 @@ export interface Insight {
 interface Params {
   transactions: Transaction[]
   prevTransactions: Transaction[]
-  budgets: Budget[]
   settings: Settings
   base: Currency
   /** Mes visible 'YYYY-MM' */
@@ -81,7 +80,7 @@ function quienesExplican(grupo: string, cur: Transaction[], prev: Transaction[],
     .filter((n) => n !== (getCatFromSettings(grupo, s)?.nombre ?? grupo))
 }
 
-export function computeInsights({ transactions, prevTransactions, budgets, settings: s, base, month, today = new Date() }: Params): Insight[] {
+export function computeInsights({ transactions, prevTransactions, settings: s, base, month, today = new Date() }: Params): Insight[] {
   const out: Insight[] = []
   const inc = sum(transactions, 'ingreso', base, s)
   const exp = sum(transactions, 'egreso', base, s)
@@ -144,24 +143,7 @@ export function computeInsights({ transactions, prevTransactions, budgets, setti
     })
   }
 
-  // 4. Presupuestos superados
-  const superados = budgets.filter((b) => {
-    if (b.mes !== month || b.limite <= 0) return false
-    const gastado = aCategorias(transactions)
-      .filter((t) => t.tipo === 'egreso' && (t.categoria === b.categoria || getParentGroup(t.categoria, s.categoriasGasto)?.id === b.categoria))
-      .reduce((acc, t) => acc + txToBase(t, base, s), 0)
-    return toBase(gastado, base, b.moneda as Currency, s, b.mes) > b.limite
-  })
-  if (superados.length > 0) {
-    out.push({
-      key: 'presu',
-      tone: 'bad',
-      icon: 'alert',
-      segments: ['Superaron el presupuesto de ', { bold: superados.map((b) => getCatFromSettings(b.categoria, s)?.nombre ?? b.categoria).join(', ') }, '.'],
-    })
-  }
-
-  // 5. Pagos pendientes
+  // 4. Pagos pendientes
   // Misma regla que "Pagos del mes" en Plan
   if (pendientes.length > 0) {
     const n = pendientes.length
