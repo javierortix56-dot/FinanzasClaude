@@ -68,8 +68,8 @@ function Form({ editing, onClose }: { editing: Asset | null; onClose: () => void
   const invalid = !nombre.trim() || Number.isNaN(saldoNum) || (metaNum !== null && (Number.isNaN(metaNum) || metaNum <= 0))
 
   async function handleSave() {
-    if (!nombre.trim()) return showToast('Ingresá un nombre', 'error')
-    if (invalid) return showToast('Revisá los montos', 'error')
+    if (!nombre.trim()) return showToast('Ingrese un nombre', 'error')
+    if (invalid) return showToast('Revise los montos', 'error')
     const altaDate = new Date(fechaAlta + 'T12:00:00')
     const altaMonth = fechaAlta.slice(0, 7)
     // Antes se enviaba `snapshots: []` también al editar, lo que borraba todo
@@ -173,7 +173,7 @@ function Form({ editing, onClose }: { editing: Asset | null; onClose: () => void
         </div>
         {editing && (
           <p className="mt-1.5 text-[11px] text-muted-2">
-            Para registrar el saldo de un mes (aporte y revalorización) usá “Actualizar saldo”.
+            Para registrar el saldo de un mes (aporte y revalorización) use “Actualizar saldo”.
           </p>
         )}
       </div>

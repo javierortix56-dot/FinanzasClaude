@@ -33,9 +33,9 @@ interface MetricProps {
 function Metric({ label, value, prev, curr, currency = '', higherIsBetter = true }: MetricProps) {
   const diff = prev === 0 ? 0 : ((curr - prev) / prev) * 100
   const improved = higherIsBetter ? curr >= prev : curr <= prev
-  const arrow = diff === 0 ? null : improved
-    ? <ArrowUp  size={10} />
-    : <ArrowDown size={10} />
+  // La flecha indica si subió o bajó; el color, si eso es bueno o malo
+  const Flecha = diff > 0 ? ArrowUp : ArrowDown
+  const igual = Math.round(diff) === 0
 
   return (
     <div className="rounded-2xl bg-gray-500/[0.06] px-3 py-2.5">
@@ -46,9 +46,9 @@ function Metric({ label, value, prev, curr, currency = '', higherIsBetter = true
       <div className="flex items-center mt-1 h-4">
         {diff !== 0 && (
           <span className={`inline-flex items-center gap-0.5 px-1.5 rounded-full text-[10px] font-bold ${
-            improved ? 'bg-emerald-500/12 text-emerald-600' : 'bg-rose-500/12 text-rose-500'
+            igual ? 'bg-gray-500/10 text-gray-500' : improved ? 'bg-emerald-500/12 text-emerald-600' : 'bg-rose-500/12 text-rose-500'
           }`}>
-            {arrow}
+            {!igual && <Flecha size={10} />}
             {Math.abs(diff).toFixed(0)}%
           </span>
         )}

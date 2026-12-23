@@ -2,14 +2,15 @@
 
 Este directorio documenta el estado de la base de datos del proyecto
 **Nueva Finanzas** (`uvoufmnmspozbmxsumdi`). Las migraciones en `migrations/`
-**ya fueron aplicadas** al proyecto (2026-07-03); se versionan acá como registro.
+**ya fueron aplicadas** al proyecto (la última, `20261222_realtime_cuotas.sql`, el 2026-12-22);
+se versionan acá como registro.
 
 ## Modelo de seguridad
 
 - **Supabase Auth** con email + contraseña. Los usuarios se crean manualmente
   (no hay signup público en la app).
 - **RLS habilitado** en todas las tablas (`movimientos`, `cuentas`,
-  `configuracion`, `presupuestos`, `allowed_users`).
+  `configuracion`, `allowed_users`, etc.).
 - El acceso lo controla la tabla `allowed_users`: solo los emails listados
   ahí pueden leer/escribir datos (vía la función `is_allowed_user()`).
   Aunque alguien creara una cuenta en el proyecto, sin estar en esa lista
@@ -17,13 +18,11 @@ Este directorio documenta el estado de la base de datos del proyecto
 - Los datos siguen siendo **compartidos** entre los usuarios habilitados
   (finanzas de pareja), igual que antes.
 
-## ⚠️ Paso pendiente post-deploy
+## Acceso anónimo
 
-Existen políticas `TEMP anon full access` que mantienen funcionando la
-versión desplegada SIN login hasta que se deploye este branch. Una vez que
-el deploy con login esté activo y ambos usuarios hayan entrado, ejecutar
-`post-deploy-drop-temp-anon.sql` en el SQL Editor. **Hasta entonces, los
-datos siguen tan expuestos como antes.**
+Ya se quitaron las políticas temporales `TEMP anon full access`: no queda ninguna para el rol
+anónimo (verificado el 2026-12-22). `post-deploy-drop-temp-anon.sql` se conserva como registro;
+no hay que volver a ejecutarlo.
 
 ## Agregar un usuario (ej. Mary)
 

@@ -14,12 +14,12 @@
 //
 // Para no contar dos veces el mismo dinero:
 //   - caja / balance / ingresos: cuentan los pagos, no los consumos con tarjeta
-//   - análisis por categoría y presupuestos: cuentan los consumos, no los pagos
+//   - análisis por categoría: cuenta los consumos, no los pagos
 import { supabase } from './supabase'
 import { agruparAbonos, fusionarAbonos } from './abonos'
 import { rowToTx, txToRow } from './transactions'
 import { fetchCuotas, cuotaEnMes, updateCompraCuotas } from './cuotas'
-import { updateSettings } from './settings'
+import { ajustesCargados, getOrInitSettings, updateSettings } from './settings'
 import { toBase, txMonth } from './currency'
 import { shiftMonth, getCurrentMonth, getParentGroup } from './constants'
 import { useSettingsStore } from '../store/useSettingsStore'
@@ -54,7 +54,7 @@ export function cuentaEnCaja(t: Transaction): boolean {
 /**
  * Cuenta para el plan por categoría (cupos) y el cierre: los pagos de tarjeta
  * quedan afuera porque se muestran aparte. Para sumar gasto por categoría
- * (análisis, inicio, presupuestos) usar `aCategorias`.
+ * (análisis, inicio) usar `aCategorias`.
  */
 export function cuentaEnCategorias(t: Transaction): boolean {
   return !esPagoTarjeta(t)
@@ -118,7 +118,6 @@ export function saldoQuePasa(t: Transaction): number {
 // ── Abonos ───────────────────────────────────────────────────────────────────
 
 export const totalAbonos = (abonos: AbonoTarjeta[]) => r2(abonos.reduce((s, a) => s + a.monto, 0))
-export const totalPagado = (abonos: AbonoTarjeta[]) => r2(abonos.filter((a) => a.pagado).reduce((s, a) => s + a.monto, 0))
 
 /** El pago queda pagado cuando todos sus abonos se pagaron (y hay algo abonado) */
 export const abonosCompletos = (abonos: AbonoTarjeta[]) => abonos.length > 0 && abonos.every((a) => a.pagado)
@@ -763,7 +762,7 @@ export function planificarPagos(s: Settings, d: DatosPagos, mesVisto?: string, h
  *   - La confirmación por resumen y la unión de líneas manuales aplican del mes
  *     en curso en adelante; los meses pasados y los cerrados no se reescriben.
  */
-export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<void> {
+export async function syncPagosTarjeta(s: Settings, mesVisto?: string, confirmado = false): Promise<void> {
   const tarjetas = s.tarjetas ?? []
   const categoriasPago = tarjetas.map((t) => categoriaPagoDe(t, s)).filter((c): c is string => !!c)
 
@@ -784,15 +783,27 @@ export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<
   ])
   if (consRes.error) throw consRes.error
   if (pagosRes.error) throw pagosRes.error
-  // Si fallan las fuentes nuevas (tabla sin migrar, etc.) se sigue como antes
-  const reales = (realRes.error ? [] : realRes.data ?? []) as { fecha: string; monto: number; moneda: Currency; categoria: string; tarjeta_id: string }[]
-  const resumenes = (resRes.error ? [] : resRes.data ?? []) as { id: string; emisor: string; periodo: string; detalle: ResumenDetalle | null }[]
+  // Con datos a medias se reescribirían los pagos con montos equivocados: se
+  // deja todo como está y se recalcula en la próxima sincronización.
+  if (realRes.error) throw realRes.error
+  if (resRes.error) throw resRes.error
+  if (manualRes.error) throw manualRes.error
+  const reales = (realRes.data ?? []) as { fecha: string; monto: number; moneda: Currency; categoria: string; tarjeta_id: string }[]
+  const resumenes = (resRes.data ?? []) as { id: string; emisor: string; periodo: string; detalle: ResumenDetalle | null }[]
 
   const consumos = (consRes.data ?? []).map(rowToTx).filter(esConsumoTarjeta)
   const pagos = (pagosRes.data ?? []).map(rowToTx).filter(esPagoTarjeta)
-  const manuales = (manualRes.error ? [] : manualRes.data ?? []).map(rowToTx)
+  const manuales = (manualRes.data ?? []).map(rowToTx)
     .filter((m) => m.tipo === 'egreso' && !m.pagoTarjeta && !m.tarjetaId)
   if (tarjetas.length === 0 && pagos.length === 0) return
+
+  // Pagos pendientes de una tarjeta que no figura en estos ajustes: antes de
+  // borrarlos se confirma con el servidor que la tarjeta se eliminó (los ajustes
+  // de este dispositivo pueden estar atrasados). Si no se puede leer, no se borra.
+  const conocidas = new Set(tarjetas.map((t) => t.id))
+  if (!confirmado && pagos.some((p) => !p.ejecutado && !conocidas.has(p.pagoTarjeta!.tarjetaId))) {
+    return syncPagosTarjeta(await getOrInitSettings('shared'), mesVisto, true)
+  }
 
   const { inserts, updates, borrar } = planificarPagos(s, { consumos, pagos, cuotas, reales, resumenes, manuales }, mesVisto)
 
@@ -817,54 +828,90 @@ export async function syncPagosTarjeta(s: Settings, mesVisto?: string): Promise<
 let timer: ReturnType<typeof setTimeout> | null = null
 let enCurso: Promise<void> | null = null
 let pendiente = false
+let pausado = false
+
+// Lo último que se vio de cada dato que influye en los pagos: si no cambió, no
+// hace falta volver a consultar todo.
+const firmasMes = new Map<string, string>()
+let firmaAjustes = ''
+/** Último mes con sus pagos ya calculados (cada sincronización llega hasta el mes visto) */
+let mesCubierto = ''
+
+/** La próxima novedad vuelve a sincronizar (p. ej. porque la última falló) */
+function olvidarFirmas() {
+  firmasMes.clear()
+  firmaAjustes = ''
+  mesCubierto = ''
+}
+
+/** Movimientos que influyen en los pagos: consumos con tarjeta, los pagos y las líneas con su categoría */
+function influyenEnPagos(txs: Transaction[]): Transaction[] {
+  const s = useSettingsStore.getState().settings
+  const cats = new Set((s?.tarjetas ?? []).map((t) => categoriaPagoDe(t, s!)))
+  return txs.filter((t) => t.tarjetaId || t.pagoTarjeta || cats.has(t.categoria))
+}
+
+/** Sincroniza si alguno de estos movimientos influye en los pagos */
+export function programarSyncSiToca(txs: Transaction[]) {
+  if (influyenEnPagos(txs).length > 0) programarSyncPagos()
+}
+
+/** Llegaron los movimientos de un mes: sincroniza solo si cambió algo de tarjetas */
+export function movimientosActualizados(mes: string, txs: Transaction[]) {
+  const firma = JSON.stringify(influyenEnPagos(txs)
+    .map((t) => [t.id, dayOf(t), t.tipo, t.monto, t.moneda, t.categoria, t.ejecutado, t.tarjetaId, t.asignaciones, t.pagoTarjeta])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
+  const previa = firmasMes.get(mes)
+  firmasMes.set(mes, firma)
+  if (mes > mesCubierto || (previa !== undefined && previa !== firma)) programarSyncPagos()
+}
+
+/** Llegaron los ajustes: sincroniza solo si cambió algo que usan los pagos (no, p. ej., la cotización) */
+export function ajustesActualizados(s: Settings) {
+  const firma = JSON.stringify([s.tarjetas, s.categoriasGasto, s.mesesCerrados])
+  if (firma === firmaAjustes) return
+  firmaAjustes = firma
+  programarSyncPagos()
+}
 
 /**
- * Programa una sincronización (con espera, para agrupar cambios seguidos).
- * La llaman los providers ante cualquier cambio de movimientos o settings.
+ * Programa una sincronización (con espera, para agrupar cambios seguidos). Los
+ * providers no la llaman directo: usan movimientosActualizados y ajustesActualizados.
  */
 export function programarSyncPagos(delayMs = 1200) {
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = null
-    if (enCurso) { pendiente = true; return }
+    if (enCurso || pausado) { pendiente = true; return }
+    // Con ajustes de fábrica o del caché los pagos saldrían mal; al cargarse se vuelve a llamar
+    if (!ajustesCargados()) { olvidarFirmas(); return }
     const s = useSettingsStore.getState().settings
     if (!s) return
-    enCurso = syncPagosTarjeta(s, useTransactionStore.getState().currentMonth)
-      .catch((err) => console.warn('[tarjetas] no se pudieron sincronizar los pagos:', err))
+    const mesVisto = useTransactionStore.getState().currentMonth
+    enCurso = syncPagosTarjeta(s, mesVisto)
+      .then(() => { mesCubierto = maxMes(mesCubierto, mesVisto, getCurrentMonth()) })
+      .catch((err) => {
+        console.warn('[tarjetas] no se pudieron sincronizar los pagos:', err)
+        olvidarFirmas()
+      })
       .finally(() => {
         enCurso = null
-        if (pendiente) { pendiente = false; programarSyncPagos(0) }
+        if (pendiente && !pausado) { pendiente = false; programarSyncPagos(0) }
       })
   }, delayMs)
 }
 
-/**
- * Fija cuánto se abona de un pago. Si es menos que el total, la diferencia
- * pasa al pago del mes siguiente. Se puede abonar más que el total (es una
- * estimación): lo pagado de más no se recorta ni se arrastra.
- */
-export async function registrarAbono(tx: Transaction, abono: number): Promise<void> {
-  const p = tx.pagoTarjeta
-  if (!p || !tx.id) throw new Error('No es un pago de tarjeta')
-  const monto = r2(Math.max(abono, 0))
-  // Un abono único reemplaza la lista de abonos, si había
-  const pagoTarjeta: PagoTarjeta = { ...p, abonoManual: Math.abs(monto - p.total) > 0.005 }
-  delete pagoTarjeta.abonos
-  const asignaciones = reescalar(tx.asignaciones, monto)
-  const { data: current } = await supabase.from('movimientos').select('children').eq('id', tx.id).single()
-  const { error } = await supabase.from('movimientos').update({
-    amount: monto,
-    orig_amt: monto,
-    children: {
-      ...(current?.children ?? {}),
-      pagoTarjeta,
-      asignaciones,
-      asignadoA: asignaciones[0]?.ingresoId ?? null,
-    },
-  }).eq('id', tx.id)
-  if (error) throw error
-  useTransactionStore.getState().patchTransaction(tx.id, { monto, pagoTarjeta, asignaciones })
-  programarSyncPagos(0)
+/** Ejecuta `fn` sin sincronizaciones de pagos en el medio y recalcula al final */
+export async function sinSyncPagos<T>(fn: () => Promise<T>): Promise<T> {
+  pausado = true
+  try {
+    await enCurso
+    return await fn()
+  } finally {
+    pausado = false
+    pendiente = false
+    programarSyncPagos(0)
+  }
 }
 
 /** Nueva tarjeta: sus cuotas cuentan desde el pago del mes que viene */

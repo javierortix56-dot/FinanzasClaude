@@ -4,8 +4,6 @@ import { useEffect, useState } from 'react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
-import { subscribeToBudgets } from '@finanzas/core/lib/budgets'
 import { fetchMonthTransactions, fetchLastNMonths } from '@finanzas/core/lib/analytics'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { shiftMonth, monthLabel, getCurrentMonth, getParentGroup, getCatFromSettings, formatAmount } from '@finanzas/core/lib/constants'
@@ -37,7 +35,6 @@ export default function HistoricoTab() {
   const { transactions, currentMonth } = useTransactionStore()
   const { settings } = useSettingsStore()
   const { monedaBase } = useAuthStore()
-  const { setBudgets, budgets } = useBudgetStore()
   const hideAmounts = useSettingsStore((st) => st.hideAmounts)
   const s    = settings ?? DEFAULT_SETTINGS
   const base = monedaBase as Currency
@@ -68,12 +65,6 @@ export default function HistoricoTab() {
     })
     return () => { cancelled = true }
   }, [currentMonth])
-
-  // Subscribe to budgets for current month
-  useEffect(() => {
-    const unsub = subscribeToBudgets(currentMonth, setBudgets)
-    return () => unsub()
-  }, [currentMonth, setBudgets])
 
   // Build line chart series (last 6 months)
   const chartMonths: string[] = []
@@ -175,7 +166,7 @@ export default function HistoricoTab() {
 
   // ── Insights en lenguaje natural (cálculo compartido en core) ─────────────
   const insights = computeInsights({
-    transactions, prevTransactions: prevTxs, budgets, settings: s, base, month: currentMonth,
+    transactions, prevTransactions: prevTxs, settings: s, base, month: currentMonth,
   })
 
   return (

@@ -8,9 +8,7 @@ import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
-import { updateTransaction } from '@finanzas/core/lib/transactions'
-import { deleteTransactionsWithUndo, updateAsignacionesWithUndo, offerUndo } from '@/lib/undo'
-import { haptic } from '@/lib/haptics'
+import { deleteTransactionsWithUndo, updateAsignacionesWithUndo } from '@/lib/undo'
 import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { SHARED_USERS, monthLabel, shiftMonth } from '@finanzas/core/lib/constants'
 import { asignarFilasDeAbono, dividirPorAbonos, esConsumoTarjeta, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
@@ -72,14 +70,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
       deAbono.map((c) => ({ fila: c.tx, ingresoId: c.asignaciones[0]?.ingresoId ?? null })),
       transactions,
     )
-    const prev = normales.map(({ tx }) => ({ id: tx.id!, asignaciones: tx.asignaciones, tarjetaId: tx.tarjetaId ?? null }))
-    await Promise.allSettled(normales.map(({ tx, asignaciones, tarjetaId }) =>
-      updateTransaction(tx.id!, { asignaciones, ...(tarjetaId !== undefined ? { tarjetaId } : {}) })))
-    haptic('success')
-    offerUndo(message, async () => {
-      await deshacerAbonos()
-      await Promise.allSettled(prev.map(({ id, asignaciones, tarjetaId }) => updateTransaction(id, { asignaciones, tarjetaId })))
-    })
+    await updateAsignacionesWithUndo(normales, message, deshacerAbonos)
   }
 
   // Un egreso dividido aparece bajo CADA ingreso al que está asignado, con su
@@ -132,15 +123,11 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
     const plan = planAutoAssign(ingresos, egresosReales, base, s)
     if (plan.length === 0) return
     setAutoLoading(true)
-    const previas = plan.map(({ exp }) => ({ id: exp.id!, asignaciones: exp.asignaciones }))
     try {
-      for (const { exp, asignaciones } of plan) {
-        await updateTransaction(exp.id!, { asignaciones })
-      }
-      haptic('success')
-      offerUndo(`${plan.length} egreso${plan.length !== 1 ? 's' : ''} asignado${plan.length !== 1 ? 's' : ''}`, async () => {
-        await Promise.allSettled(previas.map(({ id, asignaciones }) => updateTransaction(id, { asignaciones })))
-      })
+      await updateAsignacionesWithUndo(
+        plan.map(({ exp, asignaciones }) => ({ tx: exp, asignaciones })),
+        `${plan.length} egreso${plan.length !== 1 ? 's' : ''} asignado${plan.length !== 1 ? 's' : ''}`,
+      )
     } finally {
       setAutoLoading(false)
     }
@@ -343,7 +330,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
               <Zap size={20} className="text-primary" />
             </div>
             <p className="text-gray-500 text-sm font-semibold">No hay egresos este mes</p>
-            <p className="text-gray-400 text-xs mt-1">Agregá egresos con el botón +</p>
+            <p className="text-gray-400 text-xs mt-1">Agregue egresos con el botón +</p>
           </div>
         ) : (
           groupEntries.map(({ key, group }, i) => {

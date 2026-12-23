@@ -1,99 +1,89 @@
 import { supabase, SHARED_UUID } from './supabase'
-import { Transaction, Asset, Settings, Budget, Asignacion } from '../types'
+import { Asignacion, Transaction } from '../types'
 import { toLocalDateString } from './constants'
-import { rowToTx } from './transactions'
+import { txToRow } from './transactions'
+import { sinSyncPagos } from './tarjetas'
 
+type Fila = Record<string, unknown>
+
+/**
+ * Tablas del respaldo, en el orden en que se restauran: la configuración antes
+ * que los movimientos (los pagos dependen de las tarjetas) y cada resumen antes
+ * que sus renglones. `clave` identifica la fila al restaurar.
+ * Quedan afuera las que no son datos de la persona (avisos push, secretos, alertas).
+ */
+const TABLAS = [
+  { tabla: 'configuracion',   pk: 'id',    clave: 'user_id',       nombre: 'ajustes' },
+  { tabla: 'comercio_reglas', pk: 'clave', clave: 'clave',         nombre: 'reglas de comercios' },
+  { tabla: 'cuentas',         pk: 'id',    clave: 'id',            nombre: 'cuentas' },
+  { tabla: 'presupuestos',    pk: 'id',    clave: 'categoria,mes', nombre: 'presupuestos' },
+  { tabla: 'compras_cuotas',  pk: 'id',    clave: 'id',            nombre: 'compras en cuotas' },
+  { tabla: 'consumos',        pk: 'id',    clave: 'id',            nombre: 'consumos' },
+  { tabla: 'resumenes',       pk: 'id',    clave: 'id',            nombre: 'resúmenes' },
+  { tabla: 'resumen_items',   pk: 'id',    clave: 'id',            nombre: 'renglones de resúmenes' },
+  { tabla: 'movimientos',     pk: 'id',    clave: 'id',            nombre: 'movimientos' },
+] as const
+
+type Tabla = (typeof TABLAS)[number]['tabla']
+
+/** Respaldo completo: las filas tal como están en la base */
 export interface BackupData {
-  version: number
+  version: 3
   exportedAt: string
-  userId: string
-  transactions: object[]
-  assets: object[]
-  budgets: object[]
-  settings: object
+  tablas: Record<Tabla, Fila[]>
 }
 
-function serializeTx(tx: Transaction & { id?: string }): object {
-  return {
-    ...tx,
-    fecha: tx.fecha.toDate().toISOString(),
+/** Formato anterior: solo movimientos, cuentas y presupuestos restaurables */
+interface BackupViejo {
+  version: 1 | 2
+  exportedAt?: string
+  transactions: Fila[]
+  assets?: Fila[]
+  budgets?: Fila[]
+}
+
+export type Backup = BackupData | BackupViejo
+
+export interface ResultadoImport {
+  filas: Partial<Record<Tabla, number>>
+  /** Resúmenes del archivo que no se restauraron porque ya hay otro del mismo emisor y mes */
+  resumenesOmitidos: number
+}
+
+const LECTURA = 1000
+const ESCRITURA = 200
+
+const motivo = (e: unknown) =>
+  e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? String(e)
+
+/** Lee una tabla entera, por páginas: la API devuelve como máximo 1000 filas por consulta */
+async function leerTabla(tabla: Tabla, pk: string): Promise<Fila[]> {
+  const filas: Fila[] = []
+  for (;;) {
+    let q = supabase.from(tabla).select('*', { count: 'exact' })
+    if (tabla === 'movimientos') q = q.is('deleted_at', null)
+    const { data, count, error } = await q.order(pk).range(filas.length, filas.length + LECTURA - 1)
+    if (error) throw error
+    if (count === null) throw new Error('no se pudo verificar la cantidad de filas')
+    filas.push(...(data as Fila[]))
+    if (filas.length >= count) return filas
+    if (data.length === 0) throw new Error(`se leyeron ${filas.length} de ${count} filas`)
   }
 }
 
-function serializeAsset(asset: Asset & { id?: string }): object {
-  return {
-    ...asset,
-    fechaAlta: asset.fechaAlta.toDate().toISOString(),
-  }
-}
-
-export async function exportBackup(userId: string): Promise<BackupData> {
-  const { data: txData } = await supabase
-    .from('movimientos')
-    .select('*')
-    .is('deleted_at', null)
-
-
-  const { data: assetData } = await supabase
-    .from('cuentas')
-    .select('*')
-
-  const { data: configData } = await supabase
-    .from('configuracion')
-    .select('*')
-    .maybeSingle()
-
-  const { data: budgetData } = await supabase
-    .from('presupuestos')
-    .select('*')
-
-  const budgets: Budget[] = (budgetData ?? []).map((row) => ({
-    id: row.id,
-    userId: 'shared',
-    categoria: row.categoria,
-    mes: row.mes,
-    limite: Number(row.limite) || 0,
-    moneda: row.moneda,
-  }))
-
-  // Reusa el mapeo canónico (incluye asignaciones divididas y ahorroAssetId)
-  const transactions = (txData ?? []).map((row) => serializeTx(rowToTx(row)))
-
-  const assets = (assetData ?? []).map((row) => {
-    const asset: Asset = {
-      id: row.id,
-      userId: 'shared',
-      nombre: row.name,
-      tipo: row.kind,
-      clase: row.type,
-      moneda: row.currency,
-      saldo: row.init_bal ?? 0,
-      fechaAlta: { toDate: () => new Date((row.date_created ?? '2024-01-01') + 'T12:00:00') },
-      metaObjetivo: row.meta_objetivo ?? null,
-      metaMoneda: row.meta_moneda ?? null,
-      snapshots: Array.isArray(row.snapshots) ? row.snapshots : [],
+/** Respaldo completo. Si falla la lectura de una tabla, falla todo: nunca devuelve uno incompleto. */
+export async function exportBackup(): Promise<BackupData> {
+  const pares = await Promise.all(TABLAS.map(async ({ tabla, pk, nombre }) => {
+    try {
+      return [tabla, await leerTabla(tabla, pk)] as const
+    } catch (e) {
+      throw new Error(`no se pudieron leer: ${nombre} (${motivo(e)})`)
     }
-    return serializeAsset(asset)
-  })
-
-  const settings = {
-    tipoCambio: configData?.app_settings?.tipoCambio,
-    historialTipoCambio: configData?.monthly_rates,
-    categoriasGasto: configData?.transaction_cats,
-    categoriasIngreso: configData?.categories,
-    account_cats: configData?.account_cats,
-    mesesCerrados: configData?.closed_months,
-  }
-
-  return {
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    userId,
-    transactions,
-    assets,
-    budgets,
-    settings,
-  }
+  }))
+  const tablas = Object.fromEntries(pares) as BackupData['tablas']
+  // Sin sesión válida la base responde vacío y sin error
+  if (tablas.configuracion.length === 0) throw new Error('la base respondió vacía; inicia sesión de nuevo')
+  return { version: 3, exportedAt: new Date().toISOString(), tablas }
 }
 
 export function downloadBackup(data: BackupData) {
@@ -107,114 +97,127 @@ export function downloadBackup(data: BackupData) {
   URL.revokeObjectURL(url)
 }
 
-export async function importBackup(
-  _userId: string,
-  data: BackupData
-): Promise<{ transactions: number; assets: number; budgets: number }> {
-  let txCount = 0
-  let assetCount = 0
-  let budgetCount = 0
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-  if (Array.isArray(data.transactions) && data.transactions.length > 0) {
-    const rows = data.transactions.map((raw) => {
-      const r = raw as Record<string, unknown>
-      const isoDate = r.fecha as string
-      const date = isoDate ? isoDate.slice(0, 10) : toLocalDateString()
-      // Backups nuevos traen asignaciones[]; los viejos solo asignadoA
-      const asignaciones: Asignacion[] = Array.isArray(r.asignaciones)
-        ? (r.asignaciones as Asignacion[])
-        : r.asignadoA
-          ? [{ ingresoId: r.asignadoA as string, monto: r.monto as number }]
-          : []
-      return {
-        user_id: '00000000-0000-0000-0000-000000000000',
-        type: r.tipo as string,
-        amount: r.monto as number,
-        currency: r.moneda as string,
-        category: r.categoria as string,
-        description: r.descripcion as string,
-        executed: r.ejecutado as boolean,
-        date,
-        children: {
-          nota: r.nota,
-          tags: r.tags,
-          asignaciones,
-          asignadoA: asignaciones[0]?.ingresoId ?? null,
-          creadoPor: r.creadoPor,
-          recurrente: r.recurrente,
-          ahorroAssetId: r.ahorroAssetId ?? null,
-          tarjetaId: r.tarjetaId ?? null,
-          pagoTarjeta: r.pagoTarjeta ?? null,
-        },
-      }
-    })
-    const { error } = await supabase.from('movimientos').insert(rows)
-    if (error) throw error
-    txCount = rows.length
-  }
-
-  if (Array.isArray(data.assets) && data.assets.length > 0) {
-    const rows = data.assets.map((raw) => {
-      const r = raw as Record<string, unknown>
-      const isoDate = r.fechaAlta as string
-      return {
-        user_id: '00000000-0000-0000-0000-000000000000',
-        name: r.nombre as string,
-        kind: r.tipo as string,
-        type: r.clase as string,
-        currency: r.moneda as string,
-        init_bal: r.saldo as number,
-        date_created: isoDate ? isoDate.slice(0, 10) : toLocalDateString(),
-        meta_objetivo: r.metaObjetivo ?? null,
-        meta_moneda: r.metaMoneda ?? null,
-      }
-    })
-    const { error } = await supabase.from('cuentas').insert(rows)
-    if (error) throw error
-    assetCount = rows.length
-  }
-
-  if (Array.isArray(data.budgets) && data.budgets.length > 0) {
-    const rows = data.budgets
-      .map((raw) => {
-        const r = raw as Record<string, unknown>
-        return {
-          user_id: SHARED_UUID,
-          categoria: r.categoria as string,
-          mes: r.mes as string,
-          limite: Number(r.limite) || 0,
-          moneda: (r.moneda as string) || 'ARS',
-        }
-      })
-      .filter((r) => r.categoria && /^\d{4}-\d{2}$/.test(r.mes))
-    if (rows.length > 0) {
-      const { error } = await supabase
-        .from('presupuestos')
-        .upsert(rows, { onConflict: 'categoria,mes' })
-      if (error) throw error
-      budgetCount = rows.length
+/** Convierte el formato anterior a filas, conservando los identificadores */
+function filasDeViejo(b: BackupViejo): Partial<Record<Tabla, Fila[]>> {
+  const dia = (iso: unknown) => (typeof iso === 'string' && iso ? iso.slice(0, 10) : toLocalDateString())
+  const id = (r: Fila) => {
+    if (typeof r.id !== 'string' || !UUID.test(r.id)) {
+      throw new Error('el archivo no trae los identificadores de los datos y se duplicarían')
     }
+    return r.id
   }
-
-  return { transactions: txCount, assets: assetCount, budgets: budgetCount }
+  return {
+    movimientos: b.transactions.map((r) => {
+      const monto = Number(r.monto)
+      const asignaciones: Asignacion[] = Array.isArray(r.asignaciones)
+        ? r.asignaciones
+        : r.asignadoA ? [{ ingresoId: r.asignadoA as string, monto }] : []
+      const fecha = dia(r.fecha)
+      const tx = { ...r, monto, asignaciones, fecha: { toDate: () => new Date(fecha + 'T12:00:00Z') } }
+      return { id: id(r), ...txToRow(tx as unknown as Transaction), deleted_at: null }
+    }),
+    cuentas: (b.assets ?? []).map((r) => ({
+      id: id(r),
+      user_id: SHARED_UUID,
+      name: r.nombre,
+      kind: r.tipo,
+      type: r.clase,
+      currency: r.moneda,
+      init_bal: Number(r.saldo) || 0,
+      date_created: dia(r.fechaAlta),
+      meta_objetivo: r.metaObjetivo ?? null,
+      meta_moneda: r.metaMoneda ?? null,
+      snapshots: Array.isArray(r.snapshots) ? r.snapshots : [],
+    })),
+    presupuestos: (b.budgets ?? []).map((r) => ({
+      user_id: SHARED_UUID,
+      categoria: r.categoria,
+      mes: r.mes,
+      limite: Number(r.limite) || 0,
+      moneda: r.moneda || 'ARS',
+    })),
+  }
 }
 
-export function parseBackupFile(file: File): Promise<BackupData> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const data = JSON.parse(e.target?.result as string)
-        if (!data.version || !Array.isArray(data.transactions)) {
-          reject(new Error('Archivo de backup inválido'))
-          return
-        }
-        resolve(data as BackupData)
-      } catch {
-        reject(new Error('No se pudo leer el archivo'))
+/**
+ * Restaura un respaldo. Cada fila vuelve con su identificador: si ya existe se
+ * reemplaza y si se borró reaparece, así que repetir la importación no duplica.
+ * Lo creado después del respaldo no se toca.
+ */
+export async function importBackup(backup: Backup): Promise<ResultadoImport> {
+  const tablas = backup.version === 3 ? { ...backup.tablas } : filasDeViejo(backup)
+  const res: ResultadoImport = { filas: {}, resumenesOmitidos: 0 }
+
+  // Un resumen vuelto a cargar tiene otro id: se queda el actual (y sus renglones)
+  if (tablas.resumenes?.length) {
+    const { data, error } = await supabase.from('resumenes').select('id, emisor, periodo')
+    if (error) throw new Error(`no se importó nada: ${motivo(error)}`)
+    const actuales = new Map((data ?? []).map((r) => [`${r.emisor}|${r.periodo}`, r.id as string]))
+    const omitidos = new Set(tablas.resumenes
+      .filter((r) => (actuales.get(`${r.emisor}|${r.periodo}`) ?? r.id) !== r.id)
+      .map((r) => r.id))
+    tablas.resumenes = tablas.resumenes.filter((r) => !omitidos.has(r.id))
+    tablas.resumen_items = tablas.resumen_items?.filter((i) => !omitidos.has(i.resumen_id))
+    res.resumenesOmitidos = omitidos.size
+  }
+
+  await sinSyncPagos(async () => {
+    for (const { tabla, clave, nombre } of TABLAS) {
+      let filas = tablas[tabla] ?? []
+      // La fila se identifica por otra columna: su id puede haber cambiado
+      if (tabla === 'configuracion' || tabla === 'presupuestos') {
+        filas = filas.map((f) => { const r = { ...f }; delete r.id; return r })
       }
+      for (let i = 0; i < filas.length; i += ESCRITURA) {
+        const { error } = await supabase.from(tabla).upsert(filas.slice(i, i + ESCRITURA), { onConflict: clave })
+        if (error) {
+          throw new Error(`la importación quedó incompleta en ${nombre} (${motivo(error)}). Se puede repetir sin duplicar datos`)
+        }
+      }
+      if (filas.length) res.filas[tabla] = filas.length
     }
-    reader.onerror = () => reject(new Error('Error al leer el archivo'))
-    reader.readAsText(file)
   })
+  return res
+}
+
+/** "233 movimientos, 69 consumos, …" */
+export function resumenFilas(filas: Partial<Record<Tabla, number>>): string {
+  return [...TABLAS].reverse()
+    .filter(({ tabla }) => tabla !== 'configuracion' && tabla !== 'resumen_items' && filas[tabla])
+    .map(({ tabla, nombre }) => `${filas[tabla]} ${nombre}`)
+    .concat(filas.configuracion ? ['ajustes'] : [])
+    .join(', ')
+}
+
+/** Qué trae un archivo, para confirmar antes de importarlo */
+export function contenidoBackup(b: Backup): string {
+  const tablas: Partial<Record<Tabla, Fila[]>> = b.version === 3
+    ? b.tablas
+    : { movimientos: b.transactions, cuentas: b.assets, presupuestos: b.budgets }
+  return resumenFilas(Object.fromEntries(Object.entries(tablas).map(([t, f]) => [t, f?.length ?? 0])))
+}
+
+const sonFilas = (v: unknown): v is Fila[] =>
+  Array.isArray(v) && v.every((f) => typeof f === 'object' && f !== null && !Array.isArray(f))
+
+/** Valida el contenido de un archivo de respaldo (lanza si no sirve) */
+export function leerBackup(texto: string): Backup {
+  let d: Record<string, unknown> | null
+  try {
+    d = JSON.parse(texto)
+  } catch {
+    throw new Error('no se pudo leer el archivo')
+  }
+  if (d?.version === 3) {
+    const tablas = d.tablas as Record<string, unknown> | undefined
+    const falta = TABLAS.find(({ tabla }) => !sonFilas(tablas?.[tabla]))
+    if (falta) throw new Error(`el respaldo está incompleto: faltan ${falta.nombre}`)
+    return d as unknown as BackupData
+  }
+  const viejo = (d?.version === 1 || d?.version === 2) && sonFilas(d.transactions)
+    && [d.assets, d.budgets].every((v) => v === undefined || sonFilas(v))
+  if (!viejo) throw new Error('el archivo no es un respaldo válido')
+  return d as unknown as BackupViejo
 }

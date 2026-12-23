@@ -57,7 +57,7 @@ export default function LoginScreen() {
             transition={{ delay: 0.16 }}
             className="text-gray-400 text-sm mt-1"
           >
-            Ingresá para ver tus finanzas
+            Ingrese para ver sus finanzas
           </motion.p>
         </div>
 
@@ -77,7 +77,7 @@ export default function LoginScreen() {
               inputMode="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="tu@email.com"
+              placeholder="nombre@email.com"
               className={fieldClass}
             />
           </div>

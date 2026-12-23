@@ -3,21 +3,24 @@
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { motion } from 'motion/react'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
 import { subscribeToTransactions } from '@finanzas/core/lib/transactions'
-import { programarSyncPagos } from '@finanzas/core/lib/tarjetas'
+import { movimientosActualizados } from '@finanzas/core/lib/tarjetas'
 import { subscribeToAssets } from '@finanzas/core/lib/assets'
-import TransactionModal from '@/components/transactions/TransactionModal'
-import AgregarSheet from '@/components/consumos/AgregarSheet'
-import MarcarPagadoHost from '@/components/consumos/MarcarPagado'
 import Toast from '@/components/ui/Toast'
 import Onboarding from '@/components/Onboarding'
 import Celebracion from '@/components/ui/Celebracion'
 import { spring, springPop } from '@/components/ui/motion'
 import { LayoutDashboard, Target, BarChart2, Settings, Plus, type LucideIcon } from 'lucide-react'
+
+// Formularios: se descargan apenas la pantalla está lista, sin demorarla
+const TransactionModal = dynamic(() => import('@/components/transactions/TransactionModal'), { ssr: false })
+const AgregarSheet = dynamic(() => import('@/components/consumos/AgregarSheet'), { ssr: false })
+const MarcarPagadoHost = dynamic(() => import('@/components/consumos/MarcarPagado'), { ssr: false })
 
 const NAV_ITEMS = [
   { href: '/dashboard',  icon: LayoutDashboard, label: 'Resumen'   },
@@ -58,8 +61,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const unsub = subscribeToTransactions(currentMonth, (txs) => {
       setMonthTransactions(currentMonth, txs)
-      // Cualquier cambio puede mover el pago de una tarjeta (consumos, abonos)
-      programarSyncPagos()
+      movimientosActualizados(currentMonth, txs)
     })
     return () => unsub()
   }, [currentMonth, setMonthTransactions])
@@ -78,7 +80,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Dock flotante */}
       <nav className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] inset-x-0 mx-auto w-[calc(100%-24px)] max-w-[366px] z-40">
-        <div className="glass-strong rounded-[24px] h-[58px] flex items-stretch px-1">
+        <div className="bg-surface border border-hairline shadow-lift rounded-[24px] h-[58px] flex items-stretch px-1">
           {leftNav.map((item) => (
             <NavItem key={item.href} {...item} active={pathname.startsWith(item.href) || (item.href === '/ajustes' && pathname.startsWith('/patrimonio'))} />
           ))}

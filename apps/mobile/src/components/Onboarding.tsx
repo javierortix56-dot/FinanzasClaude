@@ -23,13 +23,13 @@ const SLIDES = [
     icon: Hand,
     tint: '#4e7d5b',
     title: 'Gestos rápidos',
-    body: 'Deslizá un movimiento a la derecha para marcarlo ejecutado o a la izquierda para eliminarlo. Si te equivocás, tocá "Deshacer" en el aviso.',
+    body: 'Deslice un movimiento a la derecha para marcarlo ejecutado o a la izquierda para eliminarlo. Si se equivoca, toque "Deshacer" en el aviso.',
   },
   {
     icon: EyeOff,
     tint: '#b4533f',
     title: 'Privacidad primero',
-    body: 'La app abre con los montos ocultos. Tocá el ojo para mostrarlos durante la sesión; se vuelven a ocultar al reabrir.',
+    body: 'La app abre con los montos ocultos. Toque el ojo para mostrarlos durante la sesión; se vuelven a ocultar al reabrir.',
   },
 ]
 

@@ -12,7 +12,6 @@ import { useAuthStore } from '@finanzas/core/store/useAuthStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useAssetStore } from '@finanzas/core/store/useAssetStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
 import { useUIStore } from '@finanzas/core/store/useUIStore'
 import { Card } from '@/components/ui/card'
 import { MoneyText } from '@/components/MoneyText'
@@ -43,17 +42,18 @@ function pctDelta(curr: number, prev: number): number | null {
 function TrendChip({ delta, invert = false, onBrand = false }: { delta: number | null | undefined; invert?: boolean; onBrand?: boolean }) {
   if (delta === undefined) return null
   if (delta === null) return <span className={`text-xs ${onBrand ? 'text-white/60' : 'text-muted-2'}`}>— sin datos previos</span>
+  const igual = Math.round(delta) === 0
   const positive = delta >= 0
   // En egresos, "sube" es malo: se invierte la semántica de color
   const good = invert ? !positive : positive
   const Icon = positive ? ArrowUpRight : ArrowDownRight
   const tone = onBrand
-    ? good ? 'bg-emerald-400/25 text-emerald-100' : 'bg-rose-400/25 text-rose-100'
-    : good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
+    ? igual ? 'bg-white/15 text-white/80' : good ? 'bg-emerald-400/25 text-emerald-100' : 'bg-rose-400/25 text-rose-100'
+    : igual ? 'bg-surface-2 text-muted' : good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
   return (
     <span className="inline-flex items-center gap-1.5 text-xs">
       <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-semibold ${tone}`}>
-        <Icon className="h-3.5 w-3.5" />
+        {!igual && <Icon className="h-3.5 w-3.5" />}
         {Math.abs(delta).toFixed(0)}%
       </span>
       <span className={onBrand ? 'text-white/60' : 'text-muted'}>vs mes ant.</span>
@@ -107,7 +107,6 @@ export default function DashboardPage() {
   const { settings } = useSettingsStore()
   const { transactions, currentMonth } = useTransactionStore()
   const { assets } = useAssetStore()
-  const budgets = useBudgetStore((st) => st.budgets)
   const openEditModal = useUIStore((st) => st.openEditModal)
   const sinAsignarCount = useSinAsignar()
 
@@ -144,7 +143,7 @@ export default function DashboardPage() {
   const ingresos = transactions.filter((t) => t.tipo === 'ingreso')
   // Caja: los consumos con tarjeta salen el mes siguiente (en el pago)
   const egresos = transactions.filter((t) => t.tipo === 'egreso' && cuentaEnCaja(t))
-  // Categorías y presupuestos: los consumos sí; del pago de tarjeta, solo lo que no son consumos
+  // Categorías: los consumos sí; del pago de tarjeta, solo lo que no son consumos
   const gastos = aCategorias(transactions).filter((t) => t.tipo === 'egreso')
   const totalGastos = gastos.reduce((sum, t) => sum + txToBase(t, base, s), 0)
   const totalIngresos = ingresos.reduce((sum, t) => sum + txToBase(t, base, s), 0)
@@ -189,21 +188,9 @@ export default function DashboardPage() {
   const insights = ready
     ? computeInsights({
         transactions, prevTransactions: grouped[shiftMonth(currentMonth, -1)] ?? [],
-        budgets, settings: s, base, month: currentMonth,
+        settings: s, base, month: currentMonth,
       })
     : []
-
-  // Presupuestos del mes con su avance
-  const presupuestos = budgets
-    .filter((b) => b.mes === currentMonth && b.limite > 0)
-    .map((b) => {
-      const gastado = gastos
-        .filter((t) => t.categoria === b.categoria || getParentGroup(t.categoria, s.categoriasGasto)?.id === b.categoria)
-        .reduce((sum, t) => sum + txToBase(t, base, s), 0)
-      const enMoneda = toBase(gastado, base, b.moneda as Currency, s, b.mes)
-      return { b, cat: getCatFromSettings(b.categoria, s), gastado: enMoneda, pct: (enMoneda / b.limite) * 100 }
-    })
-    .sort((a, b) => b.pct - a.pct)
 
   return (
     <PageScroll className="space-y-5">
@@ -295,43 +282,12 @@ export default function DashboardPage() {
 
       <TarjetasResumen transactions={transactions} settings={s} month={currentMonth} />
 
-      {/* ── Insights + presupuestos ── */}
-      {(insights.length > 0 || presupuestos.length > 0) && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-          {insights.length > 0 && (
-            <Card delay={0.2} className={`p-5 ${presupuestos.length > 0 ? 'xl:col-span-2' : 'xl:col-span-3'}`}>
-              <div className="eyebrow mb-4 inline-flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" /> Lo más importante</div>
-              <InsightsList insights={insights} base={base} columns={presupuestos.length > 0 ? 1 : 2} />
-            </Card>
-          )}
-          {presupuestos.length > 0 && (
-            <Card delay={0.23} className={`p-5 ${insights.length > 0 ? '' : 'xl:col-span-3'}`}>
-              <div className="eyebrow mb-4">Presupuestos del mes</div>
-              <div className="space-y-3.5">
-                {presupuestos.map(({ b, cat, gastado, pct }) => {
-                  const color = pct >= 100 ? 'var(--expense)' : pct >= 80 ? 'var(--unassigned)' : 'var(--income)'
-                  return (
-                    <div key={b.id ?? b.categoria}>
-                      <div className="flex items-center justify-between text-sm mb-1.5">
-                        <span className="flex items-center gap-2 font-medium text-foreground min-w-0">
-                          <span className="h-6 w-6 rounded-lg inline-flex items-center justify-center shrink-0" style={{ background: (cat?.color ?? '#94a3b8') + '22', color: cat?.color ?? '#94a3b8' }}>
-                            <CategoryIcon cat={cat ?? { id: b.categoria }} size={13} />
-                          </span>
-                          <span className="truncate">{cat?.nombre ?? b.categoria}</span>
-                        </span>
-                        <span className="text-xs font-semibold tnum" style={{ color }}>{Math.round(pct)}%</span>
-                      </div>
-                      <ProgressBar value={pct} color={color} height={6} />
-                      <div className="text-[11px] text-muted mt-1 tnum">
-                        <MoneyText amount={gastado} currency={b.moneda} /> de <MoneyText amount={b.limite} currency={b.moneda} />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </Card>
-          )}
-        </div>
+      {/* ── Insights ── */}
+      {insights.length > 0 && (
+        <Card delay={0.2} className="p-5">
+          <div className="eyebrow mb-4 inline-flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" /> Lo más importante</div>
+          <InsightsList insights={insights} base={base} columns={2} />
+        </Card>
       )}
 
       <CuposDelMes transactions={transactions} month={currentMonth} base={base} s={s} />
@@ -359,7 +315,7 @@ export default function DashboardPage() {
 
         <Card delay={0.29} className="p-5">
           <div className="text-sm font-semibold text-foreground">Top categorías</div>
-          <div className="text-xs text-muted mt-0.5">Egresos por grupo · pasá el mouse</div>
+          <div className="text-xs text-muted mt-0.5">Egresos por grupo · pase el mouse</div>
           {categorias.length === 0 ? (
             <p className="text-sm text-muted py-10 text-center">Sin egresos cargados.</p>
           ) : (
@@ -415,11 +371,13 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
   }).filter((f) => f.pagos.length > 0 || f.porMoneda.size > 0)
   if (filas.length === 0) return null
   const siguiente = monthLabel(shiftMonth(month, 1)).split(' de ')[0]
+  // Una sola tarjeta: su contenido va en una fila, a todo el ancho
+  const sola = filas.length === 1
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-5">
       {filas.map(({ t, pagos, porMoneda }, i) => (
-        <Card key={t.id} delay={0.18 + i * 0.03} className="p-5 space-y-3">
+        <Card key={t.id} delay={0.18 + i * 0.03} className={sola ? 'p-5 flex flex-wrap items-center gap-x-8 gap-y-3' : 'p-5 space-y-3'}>
           <div className="flex items-center gap-2.5">
             <span className="h-8 w-8 rounded-xl inline-flex items-center justify-center text-white" style={{ background: t.color }}>
               <CreditCard className="h-4 w-4" />
@@ -429,7 +387,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
           {pagos.map((p) => {
             const pasa = saldoQuePasa(p)
             return (
-              <button key={p.id} onClick={() => openEditModal(p)} className="block w-full text-left rounded-xl bg-surface-2 px-3 py-2 hover:bg-primary/10 transition-colors">
+              <button key={p.id} onClick={() => openEditModal(p)} className={`block text-left rounded-xl bg-surface-2 px-3 py-2 ${sola ? 'min-w-[220px]' : 'w-full'} hover:bg-primary/10 transition-colors`}>
                 <div className="eyebrow !text-[10px]">Pago de este mes{p.ejecutado ? ' · pagado' : ''}</div>
                 <div className="mt-1 text-[15px] font-bold"><MoneyText amount={p.monto} currency={p.moneda} /></div>
                 {pasa > 0 && (
@@ -439,7 +397,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
             )
           })}
           {[...porMoneda.entries()].map(([moneda, total]) => (
-            <div key={moneda} className="flex justify-between text-xs text-muted">
+            <div key={moneda} className="flex justify-between gap-3 text-xs text-muted">
               <span>Consumos del mes · se pagan en {siguiente}</span>
               <MoneyText amount={total} currency={moneda} />
             </div>

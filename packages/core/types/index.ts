@@ -7,12 +7,6 @@ export interface FechaCompat {
   toDate: () => Date
 }
 
-export interface User {
-  nombre: string
-  email: string
-  monedaBase: Currency
-}
-
 /** Usuario de la sesión de Supabase Auth */
 export interface SessionUser {
   id: string
@@ -274,15 +268,6 @@ export interface CompraCuotas {
   /** Mes en que vence la primera cuota, formato 'YYYY-MM' */
   primerMes: string
   creadoPor: string
-}
-
-export interface Budget {
-  id?: string
-  userId: string
-  categoria: string
-  mes: string
-  limite: number
-  moneda: string
 }
 
 /** Resumen de tarjeta o cuenta importado (PDF/CSV/Excel) */

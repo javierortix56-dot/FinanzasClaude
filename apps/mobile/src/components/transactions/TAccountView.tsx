@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS } from '@finanzas/core/lib/settings'
 import { esCupo } from '@finanzas/core/lib/modoGasto'
 import { alternarEjecutado } from '@/components/consumos/MarcarPagado'
 import { Money } from '@/components/ui/AnimatedNumber'
+import Segmented from '@/components/ui/Segmented'
 import DrawnCheck from '@/components/ui/DrawnCheck'
 import { springPop, stagger, pulse } from '@/components/ui/motion'
 import { cuentaEnCaja, dividirPorAbonos, esConsumoTarjeta, etiquetaAbono, faltaAsignar, movimientoDeFila, tarjetaDe } from '@finanzas/core/lib/tarjetas'
@@ -24,6 +25,8 @@ import { CategoryIcon } from '@/lib/categoryIcons'
 
 /** Distancia de arrastre (px) que dispara la acción del swipe */
 const SWIPE_THRESHOLD = 64
+
+type Tipo = 'ingreso' | 'egreso'
 
 interface TxRowProps {
   tx: Transaction
@@ -77,7 +80,10 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
       haptic('success')
       alternarEjecutado(tx, settings ?? DEFAULT_SETTINGS)
     } else if (info.offset.x < -SWIPE_THRESHOLD) {
-      deleteTransactionsWithUndo([tx]).catch((err) => console.error('[swipe] delete error:', err))
+      deleteTransactionsWithUndo([tx]).catch((err) => {
+        console.error('[swipe] delete error:', err)
+        useUIStore.getState().showToast('No se pudo eliminar', 'error')
+      })
     }
   }
 
@@ -85,7 +91,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
     <motion.div
       layout="position"
       initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: tx.ejecutado ? 0.5 : 1, y: 0 }}
+      animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, height: 0, marginBottom: 0, transition: { duration: 0.2 } }}
       transition={{ duration: 0.28, delay: stagger(index), ease: [0.22, 1, 0.36, 1] }}
       className="relative w-full min-w-0 border-b border-hairline last:border-b-0"
@@ -133,7 +139,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
     >
 
       <div className="flex items-center justify-between gap-1 min-w-0">
-        <p className="text-[12.5px] font-semibold text-gray-900 line-clamp-2 break-words leading-tight flex-1 min-w-0">
+        <p className={`text-[12.5px] font-semibold ${tx.ejecutado ? 'text-gray-600' : 'text-gray-900'} line-clamp-2 break-words leading-tight flex-1 min-w-0`}>
           <span className="tachable" data-on={!!tx.ejecutado}>{tx.descripcion || cat?.nombre || '-'}{etiquetaAbono(tx)}</span>
         </p>
         <button
@@ -158,9 +164,9 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
           </motion.span>
           )}
         </button>
-        {/* Monto en la moneda base, sin el código: ya lo indica el total de la columna */}
+        {/* Monto en la moneda base, sin el código: ya lo indica el total de la pestaña */}
         <p className={`text-[12.5px] font-semibold tabular-nums leading-tight flex-shrink-0 ${
-          isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : 'text-gray-900'
+          isIngreso ? 'text-emerald-600' : esConsumoTarjeta(tx) ? 'text-gray-400' : tx.ejecutado ? 'text-gray-600' : 'text-gray-900'
         } ${blur}`}>
           <span className="tachable" data-on={!!tx.ejecutado}>{formatEntero(montoBase)}</span>
         </p>
@@ -172,7 +178,7 @@ const TxRow = memo(function TxRow({ tx, hideAmounts, settings, monedaBase, linke
           {/* Vencido: ícono de alerta y fecha en rojo, para que entre junto a la asignación */}
           {vencido
             ? <span className="font-semibold text-rose-500 inline-flex items-center gap-1" title={`Vencido ${dateStr}`} aria-label={`Vencido ${dateStr}`}><AlertCircle size={10} strokeWidth={2.5} className="flex-shrink-0" />{dateStr}</span>
-            : <><span style={{ color: dotColor }} className="inline-flex flex-shrink-0"><CategoryIcon cat={cat} size={10} /></span>{dateStr}</>}
+            : <><span style={{ color: dotColor }} className="inline-flex flex-shrink-0"><CategoryIcon cat={cat} size={10} /></span>{dateStr}{tx.ejecutado && (isIngreso ? ' · cobrado' : ' · pagado')}</>}
           {cupo && <span className="h-3.5 px-1 rounded-full bg-primary/12 text-primary text-[8.5px] font-bold uppercase tracking-wide inline-flex items-center flex-shrink-0">cupo</span>}
         </span>
         {/* Movimiento en otra moneda: monto original y tipo de cambio aplicado; si no entra, baja de renglón */}
@@ -212,7 +218,7 @@ function SkeletonRows() {
   )
 }
 
-function EmptyState({ tipo }: { tipo: 'ingreso' | 'egreso' }) {
+function EmptyState({ tipo, enLaOtra }: { tipo: Tipo; enLaOtra: number }) {
   const isIngreso = tipo === 'ingreso'
   return (
     <motion.div
@@ -231,18 +237,24 @@ function EmptyState({ tipo }: { tipo: 'ingreso' | 'egreso' }) {
       <p className="text-xs font-semibold text-gray-500">
         Sin {isIngreso ? 'ingresos' : 'egresos'}
       </p>
-      <p className="text-[11px] text-gray-400 mt-0.5">Tocá + para agregar</p>
+      <p className="text-[11px] text-gray-400 mt-0.5">
+        {enLaOtra > 0 ? `Hay ${enLaOtra} en ${isIngreso ? 'Egresos' : 'Ingresos'} con esa búsqueda` : 'Toque + para agregar'}
+      </p>
     </motion.div>
   )
 }
 
+// Lista elegida: se recuerda al cambiar de mes o de pantalla
+let ultimoTipo: Tipo = 'egreso'
+
 interface Props {
   search?: string
-  /** Posición de scroll de la columna que se está desplazando (para compactar el hero) */
+  /** Posición de scroll de la lista (para compactar el hero) */
   onScrollY?: (y: number) => void
 }
 
 export default function TAccountView({ search = '', onScrollY }: Props) {
+  const [tipo, setTipo] = useState<Tipo>(ultimoTipo)
   const { transactions, isLoading } = useTransactionStore()
   const { settings, hideAmounts } = useSettingsStore()
   const { openEditModal } = useUIStore()
@@ -310,84 +322,57 @@ export default function TAccountView({ search = '', onScrollY }: Props) {
   // La fila de un abono abre su pago
   const editar = useCallback((t: Transaction) => openEditModal(movimientoDeFila(t, transactions)), [openEditModal, transactions])
 
+  function elegir(t: Tipo) {
+    ultimoTipo = t
+    setTipo(t)
+    onScrollY?.(0)
+  }
+
+  const esIngreso = tipo === 'ingreso'
+  const filas = esIngreso ? ingresos : egresos
+
   return (
-    <div className="flex flex-1 min-h-0 overflow-hidden mx-3">
-      <Column
-        tipo="ingreso"
-        count={ingresos.length}
-        total={totalIngresos}
-        base={base}
-        onScrollY={onScrollY}
+    <div className="flex flex-col flex-1 min-h-0 overflow-hidden mx-4">
+      <Segmented
+        id="movimientos-tipo"
+        size="lg"
+        className="flex-shrink-0 mb-1"
+        value={tipo}
+        onChange={elegir}
+        options={[
+          { value: 'ingreso', label: <Etiqueta nombre="Ingresos" cantidad={ingresos.length} total={totalIngresos} base={base} /> },
+          { value: 'egreso',  label: <Etiqueta nombre="Egresos"  cantidad={egresos.length}  total={totalEgresos}  base={base} /> },
+        ]}
+      />
+      <div
+        key={tipo}
+        // Las filas que se desplazan se desvanecen al llegar arriba en vez de cortarse
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1 pt-1 pb-28 no-scrollbar [mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)]"
+        onScroll={(e) => onScrollY?.(e.currentTarget.scrollTop)}
       >
         {isLoading
           ? <SkeletonRows />
-          : ingresos.length === 0
-            ? <EmptyState tipo="ingreso" />
+          : filas.length === 0
+            ? <EmptyState tipo={tipo} enLaOtra={search.trim() ? (esIngreso ? egresos : ingresos).length : 0} />
             : (
               <AnimatePresence initial={true}>
-                {ingresos.map((tx, i) => (
-                  <TxRow key={tx.id} index={i} tx={tx} hideAmounts={hideAmounts} settings={settings} monedaBase={base} linkedLabel={null} onEdit={openEditModal} />
+                {filas.map((tx, i) => (
+                  <TxRow key={tx.id} index={i} tx={tx} hideAmounts={hideAmounts} settings={settings} monedaBase={base} linkedLabel={esIngreso ? null : linkedLabels.get(tx.id!) ?? null} onEdit={editar} />
                 ))}
               </AnimatePresence>
             )
         }
-      </Column>
-
-      <div className="w-px bg-gray-900/15 flex-shrink-0" />
-
-      <Column
-        tipo="egreso"
-        count={egresos.length}
-        total={totalEgresos}
-        base={base}
-        onScrollY={onScrollY}
-      >
-        {isLoading
-          ? <SkeletonRows />
-          : egresos.length === 0
-            ? <EmptyState tipo="egreso" />
-            : (
-              <AnimatePresence initial={true}>
-                {egresos.map((tx, i) => (
-                  <TxRow key={tx.id} index={i} tx={tx} hideAmounts={hideAmounts} settings={settings} monedaBase={base} linkedLabel={linkedLabels.get(tx.id!) ?? null} onEdit={editar} />
-                ))}
-              </AnimatePresence>
-            )
-        }
-      </Column>
+      </div>
     </div>
   )
 }
 
-function Column({ tipo, count, total, base, onScrollY, children }: {
-  tipo: 'ingreso' | 'egreso'
-  count: number
-  total: number
-  base: Currency
-  onScrollY?: (y: number) => void
-  children: React.ReactNode
-}) {
-  const isIngreso = tipo === 'ingreso'
+/** Nombre, cantidad y total de cada lista: los dos totales quedan siempre a la vista */
+function Etiqueta({ nombre, cantidad, total, base }: { nombre: string; cantidad: number; total: number; base: Currency }) {
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-      {/* Encabezado con total, separado de las filas por una línea fina */}
-      <div className="px-2 pt-0.5 pb-1.5 flex-shrink-0 border-b border-gray-900/15">
-        <div className="flex items-center gap-1.5">
-          <p className={`text-[13px] font-bold ${isIngreso ? 'text-emerald-600' : 'text-gray-900'}`}>
-            {isIngreso ? 'Ingresos' : 'Egresos'} <span className="font-medium text-gray-400">· {count}</span>
-          </p>
-        </div>
-        <p className="text-[12px] font-semibold text-gray-500 tabular-nums mt-0.5 truncate">
-          <Money value={total} currency={base} />
-        </p>
-      </div>
-      <div
-        // Las filas que se desplazan se desvanecen al llegar al encabezado en vez de cortarse
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pb-28 no-scrollbar [mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0,#000_10px)]"
-        onScroll={(e) => onScrollY?.(e.currentTarget.scrollTop)}
-      >
-        {children}
-      </div>
-    </div>
+    <span className="flex flex-col items-center leading-tight">
+      <span className="text-[13px] font-bold">{nombre} <span className="font-medium">· {cantidad}</span></span>
+      <span className="text-[12px] font-semibold tabular-nums"><Money value={total} currency={base} /></span>
+    </span>
   )
 }

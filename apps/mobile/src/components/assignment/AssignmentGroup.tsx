@@ -215,7 +215,7 @@ export default function AssignmentGroup({
                   layoutId={movibles?.has(exp.id!) ? `asg-${exp.id}` : undefined}
                   layout="position"
                   initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: exp.ejecutado ? 0.5 : 1, x: 0 }}
+                  animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 28, height: 0, paddingTop: 0, paddingBottom: 0, transition: { duration: 0.28, ease: [0.4, 0, 0.2, 1] } }}
                   transition={{ layout: { type: 'spring', stiffness: 320, damping: 32 }, duration: 0.25 }}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl transition-colors ${
@@ -249,7 +249,7 @@ export default function AssignmentGroup({
                     onClick={() => onEdit(exp)}
                     className="flex-1 min-w-0 text-left"
                   >
-                    <p className="text-xs font-semibold text-gray-900 truncate">
+                    <p className={`text-xs font-semibold truncate ${exp.ejecutado ? 'text-gray-600' : 'text-gray-900'}`}>
                       <span className="tachable" data-on={!!exp.ejecutado}>{exp.descripcion || cat?.nombre || exp.categoria}{etiquetaAbono(exp)}</span>
                     </p>
                     <p className="text-[11px] text-gray-400 mt-px flex items-center gap-1 min-w-0">

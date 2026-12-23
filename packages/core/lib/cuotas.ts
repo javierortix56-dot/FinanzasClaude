@@ -39,8 +39,12 @@ export async function fetchCuotas(): Promise<CompraCuotas[]> {
   return (data ?? []).map(rowToCompra)
 }
 
-/** Las cuotas forman parte del pago de su tarjeta: recalcularlo tras cada cambio */
-function recalcularPagos() {
+/** Vistas abiertas: se recargan con los cambios propios sin depender del tiempo real */
+const vistas = new Set<() => void>()
+
+/** Tras cada cambio: actualiza las vistas y el pago de la tarjeta, que incluye las cuotas */
+function cuotasCambiaron() {
+  vistas.forEach((recargar) => recargar())
   import('./tarjetas').then((m) => m.programarSyncPagos()).catch(() => { /* no bloqueante */ })
 }
 
@@ -70,6 +74,7 @@ export function subscribeToCuotas(callback: (compras: CompraCuotas[]) => void): 
     timer = setTimeout(() => { timer = null; fetchAndNotify() }, 250)
   }
 
+  vistas.add(recargarPronto)
   const channel = supabase
     .channel(`compras-cuotas-${crypto.randomUUID()}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'compras_cuotas' }, recargarPronto)
@@ -78,6 +83,7 @@ export function subscribeToCuotas(callback: (compras: CompraCuotas[]) => void): 
   return () => {
     active = false
     if (timer) clearTimeout(timer)
+    vistas.delete(recargarPronto)
     supabase.removeChannel(channel)
   }
 }
@@ -89,7 +95,7 @@ export async function addCompraCuotas(data: Omit<CompraCuotas, 'id'>): Promise<s
     .select('id')
     .single()
   if (error) throw error
-  recalcularPagos()
+  cuotasCambiaron()
   return row.id as string
 }
 
@@ -99,7 +105,7 @@ export async function updateCompraCuotas(id: string, data: Omit<CompraCuotas, 'i
     .update(compraToRow(data))
     .eq('id', id)
   if (error) throw error
-  recalcularPagos()
+  cuotasCambiaron()
 }
 
 /** Re-crea una compra borrada con su mismo id (botón "Deshacer"). */
@@ -107,13 +113,13 @@ export async function restoreCompraCuotas(c: CompraCuotas) {
   const { id, ...rest } = c
   const { error } = await supabase.from('compras_cuotas').insert({ id, ...compraToRow(rest) })
   if (error) throw error
-  recalcularPagos()
+  cuotasCambiaron()
 }
 
 export async function deleteCompraCuotas(id: string) {
   const { error } = await supabase.from('compras_cuotas').delete().eq('id', id)
   if (error) throw error
-  recalcularPagos()
+  cuotasCambiaron()
 }
 
 // ── Helpers de proyección ─────────────────────────────────────────────────────
@@ -137,10 +143,6 @@ export function cuotasRestantes(c: CompraCuotas, mes: string): number {
   const n = monthIndex(mes) - monthIndex(c.primerMes) + 1
   if (n <= 0) return c.totalCuotas          // todavía no empezó
   return Math.max(c.totalCuotas - n + 1, 0) // incluye la del mes actual
-}
-
-export function estaActiva(c: CompraCuotas, mes: string): boolean {
-  return cuotasRestantes(c, mes) > 0
 }
 
 /**

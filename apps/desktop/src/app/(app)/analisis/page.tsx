@@ -6,7 +6,6 @@ import { ArrowDownRight, ArrowUpRight, Lightbulb } from 'lucide-react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import { useSettingsStore } from '@finanzas/core/store/useSettingsStore'
 import { useAuthStore } from '@finanzas/core/store/useAuthStore'
-import { useBudgetStore } from '@finanzas/core/store/useBudgetStore'
 import { Card } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { MoneyText } from '@/components/MoneyText'
@@ -30,7 +29,6 @@ type TabCat = 'gastos' | 'ingresos'
 export default function AnalisisPage() {
   const { transactions, currentMonth } = useTransactionStore()
   const settings = useSettingsStore((s) => s.settings) ?? DEFAULT_SETTINGS
-  const budgets = useBudgetStore((s) => s.budgets)
   const { monedaBase } = useAuthStore()
   const base = monedaBase as Currency
 
@@ -91,7 +89,7 @@ export default function AnalisisPage() {
   ] : []
 
   const insights = ready
-    ? computeInsights({ transactions, prevTransactions: prevTxs, budgets, settings, base, month: currentMonth })
+    ? computeInsights({ transactions, prevTransactions: prevTxs, settings, base, month: currentMonth })
     : []
 
   function variation(cur: number, prev: number) {
@@ -206,6 +204,7 @@ function ComparisonCard({
   isCount?: boolean
   delay?: number
 }) {
+  const igual = variation !== null && Math.round(variation) === 0
   const up = variation !== null && variation > 0
   const good = variation === null ? null : (up ? !invert : invert)
   const Icon = up ? ArrowUpRight : ArrowDownRight
@@ -220,8 +219,8 @@ function ComparisonCard({
           <span className="text-muted-2">— sin datos previos</span>
         ) : (
           <>
-            <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-semibold ${good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'}`}>
-              <Icon className="h-3.5 w-3.5" />
+            <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-semibold ${igual ? 'bg-surface-2 text-muted' : good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'}`}>
+              {!igual && <Icon className="h-3.5 w-3.5" />}
               {Math.abs(variation).toFixed(0)}%
             </span>
             <span className="text-muted">vs mes ant.</span>

@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  // La barra de estado se funde con el fondo ambiental en vez de un bloque violeta
+  // La barra de estado se funde con el fondo
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#f3f1ec' },
     { media: '(prefers-color-scheme: dark)',  color: '#121517' },

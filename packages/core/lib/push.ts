@@ -35,7 +35,7 @@ export async function getSuscripcionActual(): Promise<PushSubscription | null> {
  */
 export async function activarPush(usuario: string): Promise<string | null> {
   if (!pushSoportado()) {
-    return 'Este navegador no soporta notificaciones. En iPhone: agregá la app a la pantalla de inicio primero.'
+    return 'Este navegador no soporta notificaciones. En iPhone: agregue la app a la pantalla de inicio primero.'
   }
   const permiso = await Notification.requestPermission()
   if (permiso !== 'granted') {

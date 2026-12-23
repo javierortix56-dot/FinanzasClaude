@@ -257,7 +257,7 @@ export default function AjustesPage() {
         </div>
       </Section>
 
-      <Section title="Categorías" sub="Se pueden agregar subcategorías. Para editar, reordenar o borrar grupos, usá la app móvil por ahora." delay={0.12}>
+      <Section title="Categorías" sub="Se pueden agregar subcategorías. Para editar, reordenar o borrar grupos, use la app móvil por ahora." delay={0.12}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <CategoryList title="Egresos" tipo="gasto" settings={settings} groups={settings.categoriasGasto} />
           <CategoryList title="Ingresos" tipo="ingreso" settings={settings} groups={settings.categoriasIngreso} />

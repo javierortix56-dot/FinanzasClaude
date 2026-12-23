@@ -36,7 +36,7 @@ function escuchar() {
 
 export function useBackClose(open: boolean, onClose: () => void) {
   const cerrarRef = useRef(onClose)
-  cerrarRef.current = onClose
+  useEffect(() => { cerrarRef.current = onClose })
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return

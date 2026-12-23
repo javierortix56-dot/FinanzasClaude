@@ -1,14 +1,17 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTransactionStore } from '@finanzas/core/store/useTransactionStore'
 import HistoricoTab from '@/components/analisis/HistoricoTab'
-import ResumenesTab from '@/components/resumenes/ResumenesTab'
 import MonthTransition from '@/components/ui/MonthTransition'
 import PageHeader, { MonthSwitcher } from '@/components/ui/PageHeader'
 import Segmented from '@/components/ui/Segmented'
 import { usePestana } from '@/lib/pestana'
+
+const cargarResumenes = () => import('@/components/resumenes/ResumenesTab')
+const ResumenesTab = dynamic(cargarResumenes, { ssr: false })
 
 type Tab = 'historico' | 'resumenes'
 
@@ -22,6 +25,8 @@ const TAB_LABELS: Record<Tab, string> = {
 export default function AnalisisPage() {
   const { currentMonth, prevMonth, nextMonth } = useTransactionStore()
   const [tab, setTab] = usePestana<Tab>('analisis', TABS, 'historico')
+  // Se adelanta la descarga de la otra pestaña: abre al instante y también sin conexión
+  useEffect(() => { cargarResumenes().catch(() => { /* se reintenta al abrirla */ }) }, [])
   // Dirección del cambio de tab para deslizar el contenido hacia el lado correcto
   const [dir, setDir] = useState(1)
 

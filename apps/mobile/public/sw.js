@@ -1,8 +1,22 @@
-const CACHE_NAME = 'finanzas-jm-v4'
+const CACHE_NAME = 'finanzas-jm-v6'
+// Archivos de cada versión publicada: se conservan los últimos, los viejos se borran
+const STATIC_CACHE = 'finanzas-jm-static-v1'
+const MAX_STATIC = 200
+
+async function guardarEstatico(request, response) {
+  const cache = await caches.open(STATIC_CACHE)
+  await cache.put(request, response)
+  const claves = await cache.keys()
+  await Promise.all(claves.slice(0, Math.max(claves.length - MAX_STATIC, 0)).map((k) => cache.delete(k)))
+}
 
 // Assets to cache on install (app shell)
 const PRECACHE_URLS = [
-  '/',
+  '/dashboard',
+  '/plan',
+  '/analisis',
+  '/ajustes',
+  '/patrimonio',
   '/icon-192.png',
   '/icon-512.png',
 ]
@@ -21,7 +35,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && key !== STATIC_CACHE)
           .map((key) => caches.delete(key))
       )
     )
@@ -29,25 +43,31 @@ self.addEventListener('activate', (event) => {
   self.clients.claim()
 })
 
-// ── Fetch: network-first for API/Firebase, cache-first for static assets ───────
+// ── Fetch: network-first for pages, cache-first for static assets ───────
 self.addEventListener('fetch', (event) => {
   const { request } = event
   const url = new URL(request.url)
 
-  // Skip non-GET and cross-origin requests (Firebase, Google APIs, etc.)
+  // Skip non-GET and cross-origin requests (Supabase, etc.)
   if (request.method !== 'GET') return
   if (url.origin !== self.location.origin) return
 
-  // Navigation requests: network-first, fall back to cached '/'
+  // Navigation requests: network-first, fall back to the cached page.
+  // '/' solo redirige: servirla en lugar de otra página hace que la app se
+  // recargue sin fin, por eso cada ruta se guarda y se devuelve la suya.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
+          if (response.ok && !response.redirected) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, clone))
+          }
           return response
         })
-        .catch(() => caches.match('/'))
+        .catch(async () =>
+          (await caches.match(url.pathname)) ?? Response.redirect('/dashboard')
+        )
     )
     return
   }
@@ -63,8 +83,7 @@ self.addEventListener('fetch', (event) => {
         (cached) =>
           cached ||
           fetch(request).then((response) => {
-            const clone = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
+            if (response.ok) event.waitUntil(guardarEstatico(request, response.clone()))
             return response
           })
       ).catch(() => fetch(request))
