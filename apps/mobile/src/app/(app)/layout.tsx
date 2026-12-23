@@ -80,7 +80,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Dock flotante */}
       <nav className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] inset-x-0 mx-auto w-[calc(100%-24px)] max-w-[366px] z-40">
-        <div className="glass-strong rounded-[24px] h-[58px] flex items-stretch px-1">
+        <div className="bg-surface border border-hairline shadow-lift rounded-[24px] h-[58px] flex items-stretch px-1">
           {leftNav.map((item) => (
             <NavItem key={item.href} {...item} active={pathname.startsWith(item.href) || (item.href === '/ajustes' && pathname.startsWith('/patrimonio'))} />
           ))}

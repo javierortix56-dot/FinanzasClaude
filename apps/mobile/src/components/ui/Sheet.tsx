@@ -137,7 +137,7 @@ export function FieldLabel({ children, hint }: { children: React.ReactNode; hint
   return (
     <p className="eyebrow mb-2 flex items-center gap-1.5">
       {children}
-      {hint && <span className="normal-case tracking-normal font-medium text-gray-300">{hint}</span>}
+      {hint && <span className="normal-case tracking-normal font-medium text-gray-400">{hint}</span>}
     </p>
   )
 }

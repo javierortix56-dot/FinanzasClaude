@@ -134,7 +134,7 @@ function Form({ editing, onClose }: { editing: CompraCuotas | null; onClose: () 
           <p className="px-1 text-[11px] text-gray-500">
             {vinculada
               ? `Cada cuota se suma al pago de ${vinculada.nombre}.`
-              : 'Elegí una tarjeta para que las cuotas se sumen a su pago mensual.'}
+              : 'Elija una tarjeta para que las cuotas se sumen a su pago mensual.'}
           </p>
         </div>
       )}

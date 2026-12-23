@@ -44,7 +44,7 @@ export default function LoginScreen() {
             Finanzas J&amp;M
           </motion.h1>
           <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.16 }} className="text-sm text-muted mt-1">
-            Ingresá para ver tus finanzas
+            Ingrese para ver sus finanzas
           </motion.p>
         </div>
 
@@ -63,7 +63,7 @@ export default function LoginScreen() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="tu@email.com"
+              placeholder="nombre@email.com"
             />
           </div>
 

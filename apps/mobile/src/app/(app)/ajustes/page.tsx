@@ -683,7 +683,7 @@ export default function AjustesPage() {
 
               {pushEstado === 'no-soportado' ? (
                 <div className="bg-amber-500/10 ring-1 ring-amber-500/25 rounded-2xl px-3 py-2.5 text-xs text-amber-700">
-                  Este navegador no soporta notificaciones. En iPhone: primero agregá la app a la
+                  Este navegador no soporta notificaciones. En iPhone: primero agregue la app a la
                   pantalla de inicio (Compartir → Agregar a inicio) y abrila desde ahí.
                 </div>
               ) : (
@@ -699,7 +699,7 @@ export default function AjustesPage() {
                   {pushBusy || pushEstado === 'cargando'
                     ? 'Un momento…'
                     : pushEstado === 'activo'
-                      ? '✓ Activas en este dispositivo — tocá para desactivar'
+                      ? '✓ Activas en este dispositivo — toque para desactivar'
                       : 'Activar en este dispositivo'}
                 </button>
               )}
@@ -709,7 +709,7 @@ export default function AjustesPage() {
                   {pushError}
                 </div>
               )}
-              <p className="text-[11px] text-gray-300">
+              <p className="text-[11px] text-gray-400">
                 La activación es por dispositivo: actívenla cada uno en su teléfono.
               </p>
             </div>
@@ -1080,7 +1080,7 @@ export default function AjustesPage() {
                 icon={<Copy size={14} />}
                 label={clonarConfirm ? '¿Clonar igual? (duplicados)' : 'Clonar mes al siguiente'}
                 sublabel={clonarConfirm
-                  ? `${monthLabel(clonarConfirm.next)} ya tiene ${clonarConfirm.existing} movimiento(s). Tocá de nuevo para confirmar.`
+                  ? `${monthLabel(clonarConfirm.next)} ya tiene ${clonarConfirm.existing} movimiento(s). Toque de nuevo para confirmar.`
                   : 'Copia todos los movimientos al mes siguiente'}
                 onClick={handleClonarMes}
                 loading={mesAction === 'clonando'}
@@ -1090,7 +1090,7 @@ export default function AjustesPage() {
                 icon={<RotateCcw size={14} />}
                 label={recurrentesConfirm ? '¿Crear igual? (duplicados)' : 'Crear recurrentes'}
                 sublabel={recurrentesConfirm
-                  ? `${monthLabel(recurrentesConfirm.next)} ya tiene ${recurrentesConfirm.existing} movimiento(s). Tocá de nuevo para confirmar.`
+                  ? `${monthLabel(recurrentesConfirm.next)} ya tiene ${recurrentesConfirm.existing} movimiento(s). Toque de nuevo para confirmar.`
                   : 'Crea movimientos recurrentes en el mes siguiente'}
                 onClick={handleCrearRecurrentes}
                 loading={mesAction === 'creando'}
@@ -1120,7 +1120,7 @@ export default function AjustesPage() {
             onToggle={() => { toggle('datos'); setBackupResult(null); setBackupPendiente(null) }}
           >
             <div className="space-y-2 pt-1">
-              <ActionButton icon={<Download size={14} />} label="Exportar backup" sublabel="Descarga todos tus datos como archivo JSON" onClick={handleExport} loading={backupAction === 'exportando'} color="blue" />
+              <ActionButton icon={<Download size={14} />} label="Exportar backup" sublabel="Descarga todos sus datos como archivo JSON" onClick={handleExport} loading={backupAction === 'exportando'} color="blue" />
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={!!backupAction}

@@ -37,7 +37,7 @@ export default function ReassignModal({
       open={open}
       onClose={onClose}
       title={`Reasignar ${selectedCount} egreso${selectedCount !== 1 ? 's' : ''}`}
-      subtitle="Elegí un ingreso o una tarjeta"
+      subtitle="Elija un ingreso o una tarjeta"
       bodyClassName="px-4 pb-6"
     >
       {ingresos.length === 0 ? (

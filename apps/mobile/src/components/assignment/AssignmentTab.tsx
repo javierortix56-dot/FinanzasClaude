@@ -330,7 +330,7 @@ export default function AssignmentTab({ onScrollY }: { onScrollY?: (y: number) =
               <Zap size={20} className="text-primary" />
             </div>
             <p className="text-gray-500 text-sm font-semibold">No hay egresos este mes</p>
-            <p className="text-gray-400 text-xs mt-1">Agregá egresos con el botón +</p>
+            <p className="text-gray-400 text-xs mt-1">Agregue egresos con el botón +</p>
           </div>
         ) : (
           groupEntries.map(({ key, group }, i) => {

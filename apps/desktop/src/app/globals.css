@@ -11,7 +11,7 @@
   --surface-2: rgba(110, 104, 92, 0.07);
   --foreground: #1f2328;
   --muted: #6b6a66;
-  --muted-2: #9c9890;
+  --muted-2: #6b6861;
   --border: rgba(31, 35, 40, 0.07);
   --border-strong: rgba(31, 35, 40, 0.14);
 
@@ -26,7 +26,7 @@
   --expense: #b4533f;
   --expense-soft: rgba(180, 83, 63, 0.14);
   --expense-tint: rgba(180, 83, 63, 0.06);
-  --unassigned: #b8873b;
+  --unassigned: #8a6326;
   --unassigned-soft: rgba(184, 135, 59, 0.16);
   --unassigned-tint: rgba(184, 135, 59, 0.07);
 
@@ -52,7 +52,7 @@
     --surface-2: rgba(255, 255, 255, 0.05);
     --foreground: #ece9e2;
     --muted: #a3aaaf;
-    --muted-2: #727a80;
+    --muted-2: #8a9399;
     --border: rgba(255, 255, 255, 0.07);
     --border-strong: rgba(255, 255, 255, 0.13);
     --primary: #7fa6b8;
@@ -86,7 +86,7 @@
   --surface-2: rgba(255, 255, 255, 0.05);
   --foreground: #ece9e2;
   --muted: #a3aaaf;
-  --muted-2: #727a80;
+  --muted-2: #8a9399;
   --border: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.13);
   --primary: #7fa6b8;

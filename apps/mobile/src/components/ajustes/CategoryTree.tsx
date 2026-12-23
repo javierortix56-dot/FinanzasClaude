@@ -60,7 +60,7 @@ export default function CategoryTree(props: Props) {
         <Plus size={14} /> Nueva categoría padre
       </button>
 
-      <p className="text-[11px] text-gray-400 px-1">Arrastrá desde ⋮⋮ para reordenar.</p>
+      <p className="text-[11px] text-gray-400 px-1">Arrastre desde ⋮⋮ para reordenar.</p>
 
       <Reorder.Group axis="y" values={order} onReorder={setOrder} className="space-y-1.5">
         {order.map((group) => (

@@ -12,7 +12,7 @@
   --primary-foreground: #ffffff;
   --income: #4e7d5b;
   --expense: #b4533f;
-  --unassigned: #b8873b;
+  --unassigned: #8a6326;
   /* Tarjeta héroe (balance) y botones de marca */
   --hero-1: #34505e;
   --hero-2: #26363f;
@@ -59,8 +59,8 @@
   --color-amber-200: #e2c894;
   --color-amber-300: #d7b57a;
   --color-amber-400: #c9a055;
-  --color-amber-500: #b8873b;
-  --color-amber-600: #9c7030;
+  --color-amber-500: #8a6326;
+  --color-amber-600: #835d25;
   --color-amber-700: #7d5927;
   --color-amber-800: #64471f;
   --color-amber-900: #4f381a;
@@ -69,8 +69,8 @@
   --color-gray-100: #f1efea;
   --color-gray-200: #e4e1da;
   --color-gray-300: #cfcbc2;
-  --color-gray-400: #9c9890;
-  --color-gray-500: #77746d;
+  --color-gray-400: #6b6861;
+  --color-gray-500: #66635c;
   --color-gray-600: #5c5953;
   --color-gray-700: #45433f;
   --color-gray-800: #2e2d2a;
@@ -150,6 +150,8 @@
     --color-amber-50:  #2a2216;
     --color-amber-100: #362b1a;
     --color-amber-200: #463720;
+    --color-amber-500: #b8873b;
+    --color-amber-600: #9c7030;
     --color-blue-50:   #14203a;
     --color-blue-200:  #274572;
     --color-orange-50: #2d1d10;
@@ -205,6 +207,8 @@
   --color-amber-50:  #2a2216;
   --color-amber-100: #362b1a;
   --color-amber-200: #463720;
+  --color-amber-500: #b8873b;
+  --color-amber-600: #9c7030;
   --color-blue-50:   #14203a;
   --color-blue-200:  #274572;
   --color-orange-50: #2d1d10;

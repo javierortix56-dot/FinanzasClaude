@@ -42,17 +42,18 @@ function pctDelta(curr: number, prev: number): number | null {
 function TrendChip({ delta, invert = false, onBrand = false }: { delta: number | null | undefined; invert?: boolean; onBrand?: boolean }) {
   if (delta === undefined) return null
   if (delta === null) return <span className={`text-xs ${onBrand ? 'text-white/60' : 'text-muted-2'}`}>— sin datos previos</span>
+  const igual = Math.round(delta) === 0
   const positive = delta >= 0
   // En egresos, "sube" es malo: se invierte la semántica de color
   const good = invert ? !positive : positive
   const Icon = positive ? ArrowUpRight : ArrowDownRight
   const tone = onBrand
-    ? good ? 'bg-emerald-400/25 text-emerald-100' : 'bg-rose-400/25 text-rose-100'
-    : good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
+    ? igual ? 'bg-white/15 text-white/80' : good ? 'bg-emerald-400/25 text-emerald-100' : 'bg-rose-400/25 text-rose-100'
+    : igual ? 'bg-surface-2 text-muted' : good ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
   return (
     <span className="inline-flex items-center gap-1.5 text-xs">
       <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-semibold ${tone}`}>
-        <Icon className="h-3.5 w-3.5" />
+        {!igual && <Icon className="h-3.5 w-3.5" />}
         {Math.abs(delta).toFixed(0)}%
       </span>
       <span className={onBrand ? 'text-white/60' : 'text-muted'}>vs mes ant.</span>
@@ -314,7 +315,7 @@ export default function DashboardPage() {
 
         <Card delay={0.29} className="p-5">
           <div className="text-sm font-semibold text-foreground">Top categorías</div>
-          <div className="text-xs text-muted mt-0.5">Egresos por grupo · pasá el mouse</div>
+          <div className="text-xs text-muted mt-0.5">Egresos por grupo · pase el mouse</div>
           {categorias.length === 0 ? (
             <p className="text-sm text-muted py-10 text-center">Sin egresos cargados.</p>
           ) : (
@@ -370,11 +371,13 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
   }).filter((f) => f.pagos.length > 0 || f.porMoneda.size > 0)
   if (filas.length === 0) return null
   const siguiente = monthLabel(shiftMonth(month, 1)).split(' de ')[0]
+  // Una sola tarjeta: su contenido va en una fila, a todo el ancho
+  const sola = filas.length === 1
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-5">
       {filas.map(({ t, pagos, porMoneda }, i) => (
-        <Card key={t.id} delay={0.18 + i * 0.03} className="p-5 space-y-3">
+        <Card key={t.id} delay={0.18 + i * 0.03} className={sola ? 'p-5 flex flex-wrap items-center gap-x-8 gap-y-3' : 'p-5 space-y-3'}>
           <div className="flex items-center gap-2.5">
             <span className="h-8 w-8 rounded-xl inline-flex items-center justify-center text-white" style={{ background: t.color }}>
               <CreditCard className="h-4 w-4" />
@@ -384,7 +387,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
           {pagos.map((p) => {
             const pasa = saldoQuePasa(p)
             return (
-              <button key={p.id} onClick={() => openEditModal(p)} className="block w-full text-left rounded-xl bg-surface-2 px-3 py-2 hover:bg-primary/10 transition-colors">
+              <button key={p.id} onClick={() => openEditModal(p)} className={`block text-left rounded-xl bg-surface-2 px-3 py-2 ${sola ? 'min-w-[220px]' : 'w-full'} hover:bg-primary/10 transition-colors`}>
                 <div className="eyebrow !text-[10px]">Pago de este mes{p.ejecutado ? ' · pagado' : ''}</div>
                 <div className="mt-1 text-[15px] font-bold"><MoneyText amount={p.monto} currency={p.moneda} /></div>
                 {pasa > 0 && (
@@ -394,7 +397,7 @@ function TarjetasResumen({ transactions, settings, month }: { transactions: Tran
             )
           })}
           {[...porMoneda.entries()].map(([moneda, total]) => (
-            <div key={moneda} className="flex justify-between text-xs text-muted">
+            <div key={moneda} className="flex justify-between gap-3 text-xs text-muted">
               <span>Consumos del mes · se pagan en {siguiente}</span>
               <MoneyText amount={total} currency={moneda} />
             </div>

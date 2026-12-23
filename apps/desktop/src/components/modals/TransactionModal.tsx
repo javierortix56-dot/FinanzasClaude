@@ -198,8 +198,8 @@ function Form({
   }, [tarjetaPagada, ingresoId])
 
   async function handleSave() {
-    if (!(montoNum > 0)) return showToast('Ingresá un monto válido', 'error')
-    if (!categoria) return showToast('Elegí una categoría', 'error')
+    if (!(montoNum > 0)) return showToast('Ingrese un monto válido', 'error')
+    if (!categoria) return showToast('Elija una categoría', 'error')
 
     let asignaciones: Asignacion[] = []
     const tarjetaId = tipo === 'egreso' && ingresoId.startsWith('tc:') ? ingresoId.slice(3) : null

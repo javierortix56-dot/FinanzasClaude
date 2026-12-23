@@ -530,7 +530,7 @@ export default function TransactionModal() {
           >
             <div className="pb-2 space-y-1">
               {montoInvalid && (
-                <p className="text-[11px] text-rose-500">{montoEsCuenta ? 'Completá la cuenta (el resultado debe ser mayor a 0)' : 'Ingresá un monto mayor a 0'}</p>
+                <p className="text-[11px] text-rose-500">{montoEsCuenta ? 'Complete la cuenta (el resultado debe ser mayor a 0)' : 'Ingrese un monto mayor a 0'}</p>
               )}
               {tipo === 'egreso' && payTab === 'ingreso' && !asigOk && montoValido && (
                 <p className="text-[11px] text-rose-500">
@@ -616,7 +616,7 @@ export default function TransactionModal() {
             whileTap={{ scale: 0.92 }}
             onClick={() => { haptic('light'); setMoneda(CURRENCIES[(CURRENCIES.indexOf(moneda) + 1) % CURRENCIES.length]) }}
             className="flex-shrink-0 h-8 pl-2.5 pr-2 rounded-full bg-gray-500/[0.08] text-xs font-bold text-gray-600 inline-flex items-center gap-0.5"
-            aria-label={`Moneda ${moneda}: tocá para cambiar`}
+            aria-label={`Moneda ${moneda}: toque para cambiar`}
           >
             {moneda}<ChevronDown size={12} />
           </motion.button>
@@ -979,7 +979,7 @@ export default function TransactionModal() {
               )}
               {payTab === 'despues' && (
                 <p className="px-2 py-3 text-xs text-gray-500">
-                  Queda sin asignar. Podés asignarlo más tarde desde Asignaciones.
+                  Queda sin asignar. Puede asignarlo más tarde desde Asignaciones.
                 </p>
               )}
             </div>
